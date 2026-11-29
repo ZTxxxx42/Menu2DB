@@ -1,7 +1,7 @@
 [project]
 name = "menu2db"
 version = "0.1.0"
-description = "价目表 OCR → 数据库：视觉大模型提取 + 人工校对 + SQLite 入库"
+description = "价目表 OCR → 数据库：本地 PaddleOCR + 可选大模型结构化 + 人工校对"
 readme = "README.md"
 authors = [
     { name = "Group14_Theodore Zhu", email = "15874901+ztxxxx42@user.noreply.gitee.com" }
@@ -19,6 +19,15 @@ dependencies = [
     "pypdfium2>=5.15",
     "httpx>=0.29",
     "openpyxl>=3.1",
+    "mcp>=2.3.0",
+    "pymysql>=1.1",
+    "psycopg[binary]>=3.2",
+]
+
+[project.optional-dependencies]
+# OCR 引擎较重（PaddlePaddle），单独作为可选依赖：uv sync --extra ocr
+ocr = [
+    "paddleocr-mcp[local-cpu]>=0.8.5",
 ]
 
 [project.scripts]
@@ -43,4 +52,4 @@ addopts = "-q"
 
 [tool.ruff]
 line-length = 110
-target-version = "py312"
+target-version = "py313"

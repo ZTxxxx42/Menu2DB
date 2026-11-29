@@ -10,7 +10,7 @@
 
 ```json
 Batch     {id, title, status, source_kind, page_count, provider, model, note,
-           created_at, updated_at, confirmed_at}
+           extract_mode, created_at, updated_at, confirmed_at}
 Page      {id, idx, original_name, width, height, status, attempts, error}
 Category  {id, name, normalized_name, sort_order, page_id}
 Warning   {code, level, message}            // level: error | warn | info
@@ -32,13 +32,17 @@ Job       {batch_id, status, total, done, running_page_id, errors, started_at, f
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
 | GET | `/api/health` | — | `{status:"ok", db:"ok"}` |
-| GET | `/api/config` | — | `{vlm:{provider, model, configured}, limits:{max_upload_mb, max_pdf_pages}}`（绝不返回 key） |
-| POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title` | 201 `{batch: Batch, pages: [Page]}` |
+| GET | `/api/config` | — | `{llm:{current:{provider,model,base_url,protocol,configured},presets:[{id,label,protocol,base_url,models,requires_key,configured}]}, vlm:current, ocr:{mode,model,available}, limits:{...}}`（绝不返回 key） |
+| PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?}`（api_key 空=保留原值） | `{llm:{current,presets}}`，脱敏 |
+| POST | `/api/settings/llm/test` | — | `{ok, message}` |
+| POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
 | GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |
 | DELETE | `/api/batches/{id}` | — | 204 |
-| POST | `/api/batches/{id}/recognize` | `{page_ids?: [int], force?: bool}` | 202 `{job: Job}`；已有任务/已确认 → 409 |
-| POST | `/api/pages/{id}/recognize` | `{force?: bool}` | 202 `{job: Job}`；存在 edited 行且未 force → 409 `edited_rows_present` |
+| POST | `/api/batches/{id}/recognize` | `{page_ids?: [int], force?: bool, mode?: "ocr_llm"\|"vlm"\|"dual"}`（mode 覆盖并持久化） | 202 `{job: Job}`；已有任务/已确认 → 409 |
+| POST | `/api/pages/{id}/recognize` | `{force?: bool, mode?: ...}` | 202 `{job: Job}`；存在 edited 行且未 force → 409 `edited_rows_present` |
+| POST | `/api/pages/{id}/restructure` | `{force?: bool}` | 202 `{job}`；仅重跑结构化，复用 raw_ocr；无数据 → 409 `no_ocr_data` |
+| POST | `/api/batches/{id}/restructure` | `{force?: bool}` | 202 `{job}`；批量仅重结构化 |
 | GET | `/api/pages/{id}` | — | `{page: Page, items:[DraftItem], raw_json: object\|null}` |
 | GET | `/api/pages/{id}/image` | `?variant=processed\|original&max_w=1600` | image/*，支持 ETag |
 | PATCH | `/api/draft-items/{id}` | 可编辑字段：`name,spec,description,price_text,price_kind,price_min_cents,price_max_cents,category_name,unit,extra` | `{item: DraftItem, summary: Summary}` |
@@ -48,6 +52,11 @@ Job       {batch_id, status, total, done, running_page_id, errors, started_at, f
 | GET | `/api/batches/{id}/export` | `?format=csv\|json\|xlsx` | 文件下载；仅 confirmed，否则 409 |
 
 ## 行为约定
+
+- `/api/config` 的 `extraction` 给出模式目录，`llm.presets[].supports_text/supports_vision` 给出模型能力；前端据此启用/禁用模式。
+
+- 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
+- 数据库：SQLite / MySQL / PostgreSQL，通过 `DATABASE_URL` 切换；不使用 MongoDB。
 
 - 上传按内容嗅探类型（PNG/JPEG/WebP/PDF），PDF 每页渲染成一张图；单文件 ≤ `max_upload_mb`，PDF ≤ `max_pdf_pages`。
 - 识别为后台线程池任务（`VLM_CONCURRENCY`），前端每 1.5s 轮询 `/api/batches/{id}` 的 `job` 与 `pages[].status`。

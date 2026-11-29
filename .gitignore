@@ -10,3 +10,4 @@ data/
 *.sqlite3
 samples/*
 !samples/.gitkeep
+.venv*/
