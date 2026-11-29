@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>Menu2DB · 价目表转数据库</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="upload">
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Menu2DB 首页">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M3.5 9.5h17M9.5 9.5v10" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <rect x="12.5" y="12.5" width="5" height="3.5" rx=".5" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-name">Menu2DB</span>
+      <span class="brand-dot" aria-hidden="true">·</span>
+      <span class="brand-tag">价目表转数据库</span>
+    </a>
+    <div class="topbar-right">
+      <button type="button" class="btn btn-ghost btn-sm" id="model-settings" title="选择结构化模型与服务商">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="15" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="9" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      </svg>模型设置
+      </button>
+      <span class="provider-chip" id="provider-chip" title="正在读取服务配置">
+        <span class="dot dot-pending" id="provider-dot" aria-hidden="true"></span>
+        <span class="mono" id="provider-text">图片本地识别</span>
+      </span>
+    </div>
+  </header>
+
+  <div class="capability-strip" id="capability-strip" role="status" aria-live="polite">
+    <div class="cap-inner">
+      <span class="cap-item">
+        <span class="dot dot-pending" id="ocr-dot" aria-hidden="true"></span>
+        <span class="cap-key">OCR:</span>
+        <span class="mono" id="ocr-status">读取中…</span>
+      </span>
+      <span class="cap-sep" aria-hidden="true">·</span>
+      <span class="cap-item">
+        <span class="dot dot-pending" id="struct-dot" aria-hidden="true"></span>
+        <span class="cap-key">结构化:</span>
+        <span class="mono" id="struct-status">读取中…</span>
+      </span>
+      <span class="cap-note" id="cap-note">正在读取服务配置…</span>
+    </div>
+  </div>
+
+  <div class="banner-wrap">
+    <div class="banner banner-danger" id="config-banner" hidden role="alert">
+      <span class="banner-mark" aria-hidden="true">!</span>
+      <div class="banner-copy">
+        <strong>识别服务未就绪，识别功能已停用。</strong>
+        <span>请检查本地 OCR 环境与结构化模型配置。上传、整理、确认与导出不受影响。</span>
+      </div>
+      <button type="button" class="banner-action" id="banner-settings" hidden>模型设置</button>
+    </div>
+  </div>
+
+  <main class="shell">
+    <section class="panel upload-panel" aria-labelledby="upload-heading">
+      <div class="panel-head">
+        <div>
+          <h1 class="panel-title" id="upload-heading">上传价目表</h1>
+          <p class="panel-sub">照片、截图、扫描件或 PDF。上传后按所选识别方式提取，再对照原图校对。</p>
+        </div>
+      </div>
+
+      <form id="upload-form" novalidate>
+        <div class="dropzone" id="dropzone" role="button" tabindex="0"
+             aria-label="选择价目表文件，或拖入文件">
+          <div class="dz-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false">
+              <path d="M12 16V5m0 0 4 4m-4-4L8 9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M4.5 15.5v2A2.5 2.5 0 0 0 7 20h10a2.5 2.5 0 0 0 2.5-2.5v-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <p class="dz-title">拖入文件，或点击选择</p>
+          <p class="dz-hint">支持 JPG / PNG / WebP / PDF，可一次选择多份</p>
+          <p class="dz-paste">也可以直接按 <kbd>Ctrl</kbd><span class="kbd-plus">+</span><kbd>V</kbd> 粘贴截图</p>
+          <p class="dz-limit mono" id="upload-limit">单个文件 ≤ 20 MB · PDF ≤ 30 页</p>
+          <input type="file" id="file-input" accept="image/*,application/pdf" multiple hidden>
+        </div>
+
+        <ul class="file-list" id="file-list" aria-live="polite"></ul>
+
+        <fieldset class="mode-picker" id="mode-picker">
+          <legend class="mode-legend">识别方式</legend>
+          <div class="mode-cards" role="radiogroup" aria-label="识别方式">
+            <label class="mode-card" data-mode="ocr_llm">
+              <input type="radio" name="extract_mode" value="ocr_llm" checked>
+              <span class="mode-card-body">
+                <span class="mode-card-head"><strong>本地 OCR + 文本模型</strong><span class="mode-badge">推荐</span></span>
+                <span class="mode-desc">图片只在本机识别，不上传图片；文字发送给模型。</span>
+                <span class="mode-meta">隐私与成本优先</span>
+              </span>
+            </label>
+            <label class="mode-card" data-mode="vlm">
+              <input type="radio" name="extract_mode" value="vlm">
+              <span class="mode-card-body">
+                <span class="mode-card-head"><strong>视觉模型直读</strong><span class="mode-badge is-muted">需视觉模型</span></span>
+                <span class="mode-desc">图片直接发送给模型，适合复杂版式。</span>
+                <span class="mode-meta">版式适应更强</span>
+              </span>
+            </label>
+            <label class="mode-card" data-mode="dual">
+              <input type="radio" name="extract_mode" value="dual">
+              <span class="mode-card-body">
+                <span class="mode-card-head"><strong>双读交叉校验</strong><span class="mode-badge is-muted">需视觉模型</span></span>
+                <span class="mode-desc">两条路径都跑，冲突行标警告；更稳但更慢。</span>
+                <span class="mode-meta">成本约 2 倍</span>
+              </span>
+            </label>
+          </div>
+          <p class="mode-note" id="mode-note" hidden>
+            <span id="mode-note-text"></span>
+            <button type="button" class="link-action" id="mode-settings" hidden>模型设置</button>
+          </p>
+        </fieldset>
+
+        <div class="upload-options">
+          <label class="field field-title">
+            <span class="field-label">批次标题 <span class="optional">可选</span></span>
+            <input type="text" id="batch-title" name="title" maxlength="120" autocomplete="off"
+                   placeholder="例如：11 月新菜单">
+          </label>
+          <label class="check" id="auto-wrap">
+            <input type="checkbox" id="auto-recognize" checked>
+            <span>上传后自动开始识别</span>
+          </label>
+          <button type="submit" class="btn btn-primary" id="upload-btn" disabled>上传</button>
+        </div>
+
+        <div class="upload-progress" id="upload-progress" hidden aria-live="polite">
+          <div class="progress-head">
+            <span id="progress-label">准备上传…</span>
+            <span class="mono" id="progress-pct">0%</span>
+          </div>
+          <div class="progress-track" id="progress-track">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel batches-panel" aria-labelledby="batches-heading">
+      <div class="panel-head panel-head-row">
+        <div>
+          <h2 class="panel-title" id="batches-heading">最近批次</h2>
+          <p class="panel-sub" id="batches-total">本地保存，重启服务后仍在</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="refresh-batches">刷新</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table batches-table" id="batches-table">
+          <colgroup>
+            <col class="col-title">
+            <col class="col-status">
+            <col class="col-num">
+            <col class="col-num">
+            <col class="col-num">
+            <col class="col-time">
+            <col class="col-actions">
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">标题</th>
+              <th scope="col">状态</th>
+              <th scope="col" class="num">页数</th>
+              <th scope="col" class="num">行数</th>
+              <th scope="col" class="num">警告</th>
+              <th scope="col">创建时间</th>
+              <th scope="col" class="actions-head">操作</th>
+            </tr>
+          </thead>
+          <tbody id="batches-body"></tbody>
+        </table>
+      </div>
+
+      <div class="table-state" id="batches-state" hidden>
+        <p class="table-state-title" id="batches-state-title"></p>
+        <p class="table-state-text" id="batches-state-text"></p>
+        <button type="button" class="btn btn-secondary btn-sm" id="batches-state-action" hidden></button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="page-foot">
+    <span id="privacy-note">数据与密钥只保存在本机 · 仅监听 127.0.0.1</span>
+  </footer>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-body">
+      <h2 class="modal-title" id="modal-title"></h2>
+      <div class="modal-body" id="modal-body"></div>
+      <p class="modal-error" id="modal-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="modal-cancel">取消</button>
+        <button type="button" class="btn btn-primary" id="modal-ok">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <noscript>
+    <p class="noscript">此工具需要启用 JavaScript。</p>
+  </noscript>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

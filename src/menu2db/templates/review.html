@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <title>校对 · Menu2DB</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-page="review" data-batch-id="">
+  <header class="topbar review-topbar">
+    <div class="topbar-left">
+      <a class="icon-btn" href="/" aria-label="返回批次列表" title="返回批次列表">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </a>
+      <div class="title-block">
+        <div class="title-line">
+          <h1 id="batch-title">载入批次…</h1>
+          <span class="badge" id="status-chip" hidden></span>
+        </div>
+        <div class="meta-line">
+          <span class="mono" id="batch-crumb"></span>
+          <span id="batch-meta"></span>
+        </div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="btn btn-ghost btn-sm" id="model-settings" title="选择结构化模型与服务商">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <circle cx="15" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <circle cx="9" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      </svg>模型设置
+      </button>
+      <label class="topbar-mode" title="识别方式；视觉直读与双读需要支持视觉的模型">
+        <span class="mode-prefix">模式</span>
+        <select id="batch-mode" aria-label="识别方式"></select>
+      </label>
+      <span class="mode-hint" id="mode-hint" hidden>不可用</span>
+      <button type="button" class="btn btn-secondary btn-sm" id="recognize-all" disabled>全部识别</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="restructure-all" disabled title="只重跑文本结构化，不重新 OCR">仅重新结构化</button>
+      <div class="export-group" id="export-group"></div>
+      <button type="button" class="btn btn-primary btn-sm" id="confirm-top" disabled>确认入库</button>
+    </div>
+  </header>
+
+  <div class="capability-strip" id="capability-strip" role="status" aria-live="polite">
+    <div class="cap-inner">
+      <span class="cap-item">
+        <span class="dot dot-pending" id="ocr-dot" aria-hidden="true"></span>
+        <span class="cap-key">OCR:</span>
+        <span class="mono" id="ocr-status">读取中…</span>
+      </span>
+      <span class="cap-sep" aria-hidden="true">·</span>
+      <span class="cap-item">
+        <span class="dot dot-pending" id="struct-dot" aria-hidden="true"></span>
+        <span class="cap-key">结构化:</span>
+        <span class="mono" id="struct-status">读取中…</span>
+      </span>
+      <span class="cap-note" id="cap-note">正在读取服务配置…</span>
+    </div>
+  </div>
+
+  <div class="review-main" id="review-main">
+    <div class="banner-wrap banner-wrap-tight">
+      <div class="banner banner-danger" id="config-banner" hidden role="alert">
+        <span class="banner-mark" aria-hidden="true">!</span>
+        <div class="banner-copy">
+          <strong>识别服务未就绪，识别功能已停用。</strong>
+          <span>请检查本地 OCR 环境与结构化模型配置。已有草稿仍可校对、确认与导出。</span>
+        </div>
+        <button type="button" class="banner-action" id="banner-settings" hidden>模型设置</button>
+      </div>
+    </div>
+
+    <div class="progress-line" id="progress-line" hidden>
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <span class="progress-text mono" id="progress-text"></span>
+    </div>
+
+    <div class="workbench" id="workbench">
+      <section class="pane image-pane" aria-label="原图对照">
+        <div class="pane-head">
+          <div class="page-tabs" id="page-tabs" role="tablist" aria-label="页面"></div>
+          <div class="image-toolbar">
+            <div class="seg" id="variant-seg" role="group" aria-label="图像版本">
+              <button type="button" class="seg-btn is-active" data-variant="processed">处理图</button>
+              <button type="button" class="seg-btn" data-variant="original">原图</button>
+            </div>
+            <div class="zoom-group" role="group" aria-label="缩放">
+              <button type="button" class="icon-btn icon-btn-sm" id="zoom-out" aria-label="缩小" title="缩小">−</button>
+              <span class="zoom-label mono" id="zoom-label">100%</span>
+              <button type="button" class="icon-btn icon-btn-sm" id="zoom-in" aria-label="放大" title="放大">+</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="fit-width">适应宽度</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="canvas" id="canvas">
+          <div class="canvas-loading" id="canvas-loading" hidden>
+            <span class="spinner" aria-hidden="true"></span>正在加载原图…
+          </div>
+          <div class="stage" id="stage" hidden>
+            <img id="page-image" alt="价目表原图" draggable="false">
+            <div class="bbox-layer" id="bbox-layer" aria-hidden="true"></div>
+          </div>
+          <div class="canvas-note" id="canvas-note" hidden>
+            <h3 id="canvas-note-title"></h3>
+            <p id="canvas-note-text"></p>
+            <div class="canvas-note-actions" id="canvas-note-actions"></div>
+          </div>
+          <div class="canvas-hint" id="canvas-hint">选择页签查看原图</div>
+          <div class="canvas-tip mono" id="canvas-tip">滚轮缩放 · 拖拽平移 · 双击切换适应</div>
+          <button type="button" class="btn btn-secondary btn-sm order-toggle" id="order-toggle" aria-label="切换图文顺序">表格优先</button>
+        </div>
+      </section>
+
+      <section class="pane table-pane" id="table-pane" aria-label="识别结果校对">
+        <div class="table-toolbar">
+          <div class="filter-chips" id="filter-chips" role="group" aria-label="筛选行">
+            <button type="button" class="chip-filter is-active" data-filter="all">全部 <span class="mono" data-count="all">0</span></button>
+            <button type="button" class="chip-filter" data-filter="needs">需核对 <span class="mono" data-count="needs">0</span></button>
+            <button type="button" class="chip-filter" data-filter="error">仅错误 <span class="mono" data-count="error">0</span></button>
+            <button type="button" class="chip-filter" data-filter="low">低置信 <span class="mono" data-count="low">0</span></button>
+          </div>
+          <div class="table-tools">
+            <span class="page-state" id="page-state"></span>
+            <button type="button" class="btn btn-ghost btn-sm" id="page-restructure" hidden title="只重跑本页文本结构化，不重新 OCR">仅重新结构化</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="page-recognize" hidden></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="add-row">+ 添加一行</button>
+          </div>
+        </div>
+
+        <div class="table-scroll" id="table-scroll">
+          <table class="items-table" id="items-table">
+            <colgroup>
+              <col class="c-category">
+              <col class="c-name">
+              <col class="c-spec">
+              <col class="c-price-text">
+              <col class="c-parsed">
+              <col class="c-kind">
+              <col class="c-unit">
+              <col class="c-confidence">
+              <col class="c-warnings">
+              <col class="c-delete">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">分类</th>
+                <th scope="col">名称</th>
+                <th scope="col">规格</th>
+                <th scope="col">价格原文</th>
+                <th scope="col">解析结果</th>
+                <th scope="col">类型</th>
+                <th scope="col">单位</th>
+                <th scope="col" class="num">置信度</th>
+                <th scope="col">警告</th>
+                <th scope="col" class="del-head"><span class="sr-only">删除</span></th>
+              </tr>
+            </thead>
+            <tbody id="items-body"></tbody>
+          </table>
+          <div class="table-state" id="table-state" hidden></div>
+        </div>
+
+        <details class="raw-box" id="raw-box">
+          <summary>本页模型原始输出（排障用）</summary>
+          <pre id="raw-json"></pre>
+        </details>
+      </section>
+    </div>
+
+    <div class="fatal" id="review-fatal" hidden>
+      <h2 id="fatal-title">无法打开批次</h2>
+      <p id="fatal-text"></p>
+      <a class="btn btn-secondary" href="/">返回批次列表</a>
+    </div>
+  </div>
+
+  <footer class="verify-bar" id="verify-bar">
+    <div class="verify-stats">
+      <span class="stat"><span class="stat-label">行数</span><strong class="mono" id="stat-rows">0</strong></span>
+      <span class="stat stat-error"><span class="stat-label">错误</span><strong class="mono" id="stat-errors">0</strong></span>
+      <span class="stat stat-warn"><span class="stat-label">警告</span><strong class="mono" id="stat-warnings">0</strong></span>
+      <span class="stat stat-warn"><span class="stat-label">低置信</span><strong class="mono" id="stat-low">0</strong></span>
+    </div>
+    <p class="verify-hint" id="verify-hint"></p>
+    <label class="check" id="reviewed-wrap">
+      <input type="checkbox" id="reviewed-all">
+      <span>我已对照原图逐项核对</span>
+    </label>
+    <div class="confirmed-note" id="confirmed-note" hidden></div>
+    <button type="button" class="btn btn-primary" id="confirm-btn" disabled>确认入库</button>
+  </footer>
+
+  <datalist id="category-list"></datalist>
+  <datalist id="unit-list">
+    <option value="份"></option>
+    <option value="例"></option>
+    <option value="斤"></option>
+    <option value="kg"></option>
+    <option value="克"></option>
+    <option value="两"></option>
+    <option value="个"></option>
+    <option value="只"></option>
+    <option value="位"></option>
+    <option value="人"></option>
+    <option value="桌"></option>
+    <option value="小时"></option>
+    <option value="次"></option>
+    <option value="天"></option>
+    <option value="月"></option>
+    <option value="㎡"></option>
+    <option value="ml"></option>
+    <option value="L"></option>
+  </datalist>
+
+  <template id="tpl-trash">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M4.5 7h15M9 7V5.2c0-.7.5-1.2 1.2-1.2h3.6c.7 0 1.2.5 1.2 1.2V7M6.5 7l.8 12.1c.1 1 .9 1.9 2 1.9h5.4c1.1 0 1.9-.9 2-1.9L17.5 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+  </template>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-body">
+      <h2 class="modal-title" id="modal-title"></h2>
+      <div class="modal-body" id="modal-body"></div>
+      <p class="modal-error" id="modal-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="modal-cancel">取消</button>
+        <button type="button" class="btn btn-primary" id="modal-ok">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <noscript>
+    <p class="noscript">此工具需要启用 JavaScript。</p>
+  </noscript>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
