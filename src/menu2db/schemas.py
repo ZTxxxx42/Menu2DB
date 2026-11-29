@@ -413,6 +413,17 @@ class LLMSettingsUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=500)
 
 
+class LLMTestRequest(BaseModel):
+    """测试连接允许未保存/未填完的表单值，失败统一返回 ok=false。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(default="", max_length=40)
+    model: str = Field(default="", max_length=100)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=500)
+
+
 class DraftItemCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

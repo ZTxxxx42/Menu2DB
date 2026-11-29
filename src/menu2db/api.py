@@ -40,6 +40,7 @@ from .schemas import (
     DraftItemResponse,
     JobOut,
     LLMSettingsUpdate,
+    LLMTestRequest,
     PageDetailOut,
     PageOut,
     RecognizeRequest,
@@ -280,8 +281,19 @@ def update_llm_settings(payload: LLMSettingsUpdate, settings: AppSettings) -> di
 
 
 @router.post("/api/settings/llm/test")
-def test_llm_settings(settings: AppSettings) -> dict[str, object]:
-    return llm.test_llm(settings)
+def test_llm_settings(
+    settings: AppSettings,
+    payload: LLMTestRequest | None = None,
+) -> dict[str, object]:
+    if payload is None:
+        return llm.test_llm(settings)
+    return llm.test_llm(
+        settings,
+        provider=payload.provider,
+        model=payload.model,
+        base_url=payload.base_url,
+        api_key=payload.api_key,
+    )
 
 
 # ---------------------------------------------------------------------------

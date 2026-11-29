@@ -292,8 +292,7 @@ def get_effective_llm(settings: Settings | None = None) -> EffectiveLLM:
     )
 
 
-def missing_config_message(settings: Settings | None = None) -> str:
-    effective = get_effective_llm(settings)
+def describe_missing(effective: EffectiveLLM) -> str:
     if effective.configured:
         return ""
     missing: list[str] = []
@@ -304,6 +303,66 @@ def missing_config_message(settings: Settings | None = None) -> str:
     if effective.requires_key and not effective.api_key:
         missing.append("API Key")
     return "大模型未配置完整：" + "、".join(missing or ["API Key"]) + "，请在设置页填写后重试"
+
+
+def missing_config_message(settings: Settings | None = None) -> str:
+    return describe_missing(get_effective_llm(settings))
+
+
+def effective_from_override(
+    settings: Settings | None = None,
+    *,
+    provider: str,
+    model: str,
+    base_url: str | None = None,
+    api_key: str | None = None,
+) -> EffectiveLLM:
+    """用请求体表单值构造临时有效配置（不持久化）。
+
+    api_key 为空时回退到“已保存的同 provider key”，再回退环境变量。
+    """
+    settings = settings or get_settings()
+    normalized = _normalize_provider(provider)
+    if normalized is None:
+        raise ValueError(f"不支持的 provider：{provider}")
+    if normalized == "fake":
+        return EffectiveLLM("fake", "Fake", "fake", "", "", "fake", False, True)
+    preset = LLM_PRESETS[normalized]
+    clean_model = (model or "").strip()
+    if not clean_model:
+        raise ValueError("模型名不能为空")
+
+    saved = get_llm_settings(settings)
+    file_data = _read_settings_file(settings) or {}
+    file_provider = _normalize_provider(file_data.get("provider"))
+    if api_key is not None and api_key.strip():
+        key = api_key.strip()
+    elif file_provider == normalized:
+        key = str(file_data.get("api_key") or "").strip() or settings.llm_api_key.strip()
+    else:
+        key = settings.llm_api_key.strip()
+
+    clean_base = (base_url or "").strip().rstrip("/")
+    if not clean_base and saved.provider == normalized:
+        clean_base = saved.base_url
+    if not clean_base:
+        clean_base = preset.base_url
+    if not clean_base:
+        raise ValueError("自定义 provider 必须填写 Base URL")
+
+    configured = bool(clean_model) and bool(clean_base) and (
+        bool(key) or not preset.requires_key
+    )
+    return EffectiveLLM(
+        provider=preset.id,
+        label=preset.label,
+        model=clean_model,
+        base_url=clean_base,
+        api_key=key,
+        protocol=preset.protocol,
+        requires_key=preset.requires_key,
+        configured=configured,
+    )
 
 
 def public_current(settings: Settings | None = None) -> dict[str, object]:
@@ -1010,18 +1069,37 @@ def get_structurer(
     return _build_structurer(effective or get_effective_llm(settings), settings)
 
 
-def test_llm(settings: Settings | None = None) -> dict[str, object]:
-    """用当前设置发一次最小请求；任何失败都以 {ok:false,message} 返回，不抛异常。"""
+def test_llm(
+    settings: Settings | None = None,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+) -> dict[str, object]:
+    """用已保存或临时表单配置发一次最小请求；任何失败都返回 {ok:false,message}。"""
     settings = settings or get_settings()
-    try:
-        effective = get_effective_llm(settings)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("读取大模型设置失败：%s", exc)
-        return {"ok": False, "message": f"读取设置失败：{exc}"}
+    if provider is None:
+        try:
+            effective = get_effective_llm(settings)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("读取大模型设置失败：%s", exc)
+            return {"ok": False, "message": f"读取设置失败：{exc}"}
+    else:
+        try:
+            effective = effective_from_override(
+                settings,
+                provider=provider,
+                model=model or "",
+                base_url=base_url,
+                api_key=api_key,
+            )
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}
     if effective.provider == "fake":
         return {"ok": True, "message": "Fake 模式可用（未发起网络请求）"}
     if not effective.configured:
-        return {"ok": False, "message": missing_config_message(settings)}
+        return {"ok": False, "message": describe_missing(effective)}
     try:
         # 测试按钮只发一次最小请求：不重试，超时上限收紧，避免界面长时间等待
         probe_settings = settings.model_copy(
@@ -1030,8 +1108,8 @@ def test_llm(settings: Settings | None = None) -> dict[str, object]:
                 "llm_timeout_seconds": min(30.0, float(settings.llm_timeout_seconds)),
             }
         )
-        provider = _build_structurer(effective, probe_settings)
-        completion = provider._call_with_retries(
+        structurer = _build_structurer(effective, probe_settings)
+        completion = structurer._call_with_retries(
             TEST_SYSTEM_PROMPT,
             TEST_USER_PROMPT,
             max_tokens=TEST_MAX_TOKENS,

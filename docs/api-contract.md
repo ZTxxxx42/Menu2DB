@@ -34,7 +34,7 @@ Job       {batch_id, status, total, done, running_page_id, errors, started_at, f
 | GET | `/api/health` | — | `{status:"ok", db:"ok"}` |
 | GET | `/api/config` | — | `{llm:{current:{provider,model,base_url,protocol,configured},presets:[{id,label,protocol,base_url,models,requires_key,configured}]}, vlm:current, ocr:{mode,model,available}, limits:{...}}`（绝不返回 key） |
 | PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?}`（api_key 空=保留原值） | `{llm:{current,presets}}`，脱敏 |
-| POST | `/api/settings/llm/test` | — | `{ok, message}` |
+| POST | `/api/settings/llm/test` | 可选 `{provider, model, base_url?, api_key?}`（不传则测已保存配置） | `{ok, message}`（失败也返回 200） |
 | POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
 | GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |
