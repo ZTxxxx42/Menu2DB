@@ -1,0 +1,46 @@
+[project]
+name = "menu2db"
+version = "0.1.0"
+description = "价目表 OCR → 数据库：视觉大模型提取 + 人工校对 + SQLite 入库"
+readme = "README.md"
+authors = [
+    { name = "Group14_Theodore Zhu", email = "15874901+ztxxxx42@user.noreply.gitee.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165",
+    "uvicorn>=0.55",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.20",
+    "pydantic>=2.12",
+    "pydantic-settings>=2.6",
+    "sqlalchemy>=2.1",
+    "pillow>=12.3",
+    "pypdfium2>=5.15",
+    "httpx>=0.29",
+    "openpyxl>=3.1",
+]
+
+[project.scripts]
+menu2db = "menu2db:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
