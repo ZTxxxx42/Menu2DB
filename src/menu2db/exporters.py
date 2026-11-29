@@ -73,10 +73,13 @@ def _extra_value(value: Any) -> str:
 
 def _price_columns(item) -> tuple[str, str, str]:
     kind = item.price_kind or "unknown"
-    price = format_yuan(item.price_min_cents) if kind in ("fixed", "from", "free") else ""
-    low = format_yuan(item.price_min_cents) if kind == "range" else ""
-    high = format_yuan(item.price_max_cents) if kind == "range" else ""
-    return price, low, high
+    if kind == "free":
+        return "0.00", "", ""
+    if kind == "range":
+        return "", format_yuan(item.price_min_cents), format_yuan(item.price_max_cents)
+    if kind in ("fixed", "from"):
+        return format_yuan(item.price_min_cents), "", ""
+    return "", "", ""
 
 
 def _row_values(item, extra_keys: list[str]) -> list[str]:
@@ -168,9 +171,17 @@ def export_xlsx(items: list[Any]) -> bytes:
     for item in items:
         extra = _extra_dict(item.extra)
         kind = item.price_kind or "unknown"
-        price = _money(item.price_min_cents) if kind in ("fixed", "from", "free") else None
-        low = _money(item.price_min_cents) if kind == "range" else None
-        high = _money(item.price_max_cents) if kind == "range" else None
+        if kind == "free":
+            price, low, high = 0.0, None, None
+        elif kind == "range":
+            price = None
+            low = _money(item.price_min_cents)
+            high = _money(item.price_max_cents)
+        elif kind in ("fixed", "from"):
+            price = _money(item.price_min_cents)
+            low = high = None
+        else:
+            price = low = high = None
         values: list[Any] = [
             item.category_name or "",
             item.name or "",

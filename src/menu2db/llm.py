@@ -418,21 +418,8 @@ def _provider_supports_text(provider: str | None) -> bool:
     return bool(preset.supports_text) if preset else True
 
 
-def _preset_configured(preset: LLMPreset, effective: EffectiveLLM, has_key: bool) -> bool:
-    if preset.requires_key and not has_key:
-        return False
-    if preset.id == "custom":
-        return (
-            effective.provider == "custom"
-            and bool(effective.base_url)
-            and bool(effective.model)
-        )
-    return True
-
-
 def public_presets(settings: Settings | None = None) -> list[dict[str, object]]:
     effective = get_effective_llm(settings)
-    has_key = bool(effective.api_key)
     return [
         {
             "id": preset.id,
@@ -444,7 +431,7 @@ def public_presets(settings: Settings | None = None) -> list[dict[str, object]]:
             "supports_text": preset.supports_text,
             "supports_vision": preset.supports_vision,
             "vision_models": list(preset.vision_models),
-            "configured": _preset_configured(preset, effective, has_key),
+            "configured": preset.id == effective.provider and effective.configured,
         }
         for preset in LLM_PRESETS.values()
     ]

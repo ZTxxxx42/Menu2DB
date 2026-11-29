@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -484,10 +484,12 @@ def batch_detail(batch_id: int, session: DbSession) -> BatchDetailOut:
 @router.delete("/api/batches/{batch_id}", status_code=204)
 def delete_batch(batch_id: int, session: DbSession, settings: AppSettings) -> Response:
     _get_batch_or_404(session, batch_id)
-    pipeline.registry.discard(batch_id)
-    session.execute(delete(Batch).where(Batch.id == batch_id))
-    session.commit()
-    imaging.remove_batch_dir(settings.data_dir, batch_id)
+    if pipeline.registry.active(batch_id):
+        raise ApiError(409, "batch_running", "识别/结构化任务仍在运行，请等待完成后再删除")
+    with pipeline.write_lock():
+        session.execute(delete(Batch).where(Batch.id == batch_id))
+        session.commit()
+        imaging.remove_batch_dir(settings.data_dir, batch_id)
     return Response(status_code=204)
 
 
@@ -633,6 +635,20 @@ def page_image(
 # ---------------------------------------------------------------------------
 
 
+def _drop_warning(draft: DraftItem, code: str) -> None:
+    try:
+        warnings = json.loads(draft.warnings or "[]")
+    except json.JSONDecodeError:
+        warnings = []
+    if isinstance(warnings, list):
+        warnings = [
+            item
+            for item in warnings
+            if not (isinstance(item, dict) and item.get("code") == code)
+        ]
+    draft.warnings = json.dumps(warnings, ensure_ascii=False)
+
+
 def _apply_text_change(draft: DraftItem, changes: dict[str, Any]) -> None:
     if "name" in changes:
         draft.name = normalize.normalize_text(changes["name"])[:200]
@@ -678,15 +694,15 @@ def patch_draft_item(
             )
             draft.category_id = category.id if category else None
 
-        numeric_given = any(
-            key in changes for key in ("price_kind", "price_min_cents", "price_max_cents")
-        )
-        if numeric_given:
-            if "price_kind" in changes and changes["price_kind"] is not None:
+        min_given = "price_min_cents" in changes
+        max_given = "price_max_cents" in changes
+        kind_given = "price_kind" in changes and changes["price_kind"] is not None
+        if min_given or max_given:
+            if kind_given:
                 draft.price_kind = str(changes["price_kind"])
-            if "price_min_cents" in changes:
+            if min_given:
                 draft.price_min_cents = changes["price_min_cents"]
-            if "price_max_cents" in changes:
+            if max_given:
                 draft.price_max_cents = changes["price_max_cents"]
         elif "price_text" in changes:
             row = pipeline.draft_to_row(draft)
@@ -697,6 +713,23 @@ def patch_draft_item(
             if "unit" not in changes and row.unit:
                 draft.unit = row.unit
             draft.warnings = json.dumps(row.warning_dicts(), ensure_ascii=False)
+        elif kind_given:
+            # 仅改 price_kind：按语义清算金额，避免 free 却残留 38.00 之类矛盾
+            kind = str(changes["price_kind"])
+            draft.price_kind = kind
+            if kind == "free":
+                draft.price_min_cents = 0
+                draft.price_max_cents = 0
+            elif kind in ("market", "unknown"):
+                draft.price_min_cents = None
+                draft.price_max_cents = None
+            elif kind in ("fixed", "from"):
+                draft.price_max_cents = None
+            # range 保留两端，缺失端由 revalidate 给出 price_missing
+
+        price_keys = {"price_kind", "price_text", "price_min_cents", "price_max_cents"}
+        if price_keys & changes.keys():
+            _drop_warning(draft, "model_price_mismatch")
 
         if draft.spec and draft.unit and normalize.is_unit_word(draft.spec) == draft.unit:
             draft.spec = ""
@@ -863,6 +896,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Menu2DB", version="0.1.0", lifespan=lifespan)
     app.state.settings = app_settings
+
+    @app.middleware("http")
+    async def _origin_guard(request: Request, call_next):
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            origin = request.headers.get("origin")
+            if origin:
+                hostname = urlparse(origin).hostname
+                if hostname not in ("127.0.0.1", "localhost"):
+                    return JSONResponse(
+                        status_code=403,
+                        content=error_payload("origin_forbidden", "跨源请求被拒绝"),
+                    )
+        return await call_next(request)
+
     app.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR), check_dir=False), name="static")
     app.include_router(router)

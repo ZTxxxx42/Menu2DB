@@ -1654,6 +1654,7 @@
     pageVersion: 0,
     lastTabSignature: '',
     lastModeSignature: '',
+    skippedNotifiedIds: null,
     refs: {},
     tip: null,
   };
@@ -1673,6 +1674,9 @@
     r.batchMode = byId('batch-mode');
     r.modeHint = byId('mode-hint');
     r.restructureAll = byId('restructure-all');
+    r.restructureSkipBanner = byId('restructure-skip-banner');
+    r.restructureSkipText = byId('restructure-skip-text');
+    r.restructureSkipClose = byId('restructure-skip-close');
     r.workbench = byId('workbench');
     r.pageTabs = byId('page-tabs');
     r.variantSeg = byId('variant-seg');
@@ -1863,6 +1867,7 @@
       R.summary = (data && data.summary) || R.summary || { rows: 0, errors: 0, warnings: 0, low_confidence: 0 };
     }
     R.job = (data && data.job) || null;
+    observeSkippedPages(R.job);
     const batchMode = (R.batch && R.batch.extract_mode) || (data && data.extract_mode);
     if (batchMode && !R.modeTouched) {
       R.mode = String(batchMode);
@@ -3333,6 +3338,34 @@
     }
   }
 
+  function showSkippedPagesBanner(pageIds) {
+    const sorted = pageIds
+      .map(Number)
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
+    if (!sorted.length) return;
+    const labels = sorted.map((id) => {
+      const page = R.pages.find((entry) => Number(entry.id) === id);
+      return page ? `第 ${page.idx} 页` : `#${id}`;
+    });
+    if (R.refs.restructureSkipText) {
+      R.refs.restructureSkipText.textContent =
+        `已跳过 ${labels.length} 页（无 OCR 数据）：${labels.join('、')}。建议先对这些页重新识别。`;
+    }
+    if (R.refs.restructureSkipBanner) R.refs.restructureSkipBanner.hidden = false;
+  }
+
+  function observeSkippedPages(job) {
+    const ids = job && Array.isArray(job.skipped_page_ids) ? job.skipped_page_ids : null;
+    if (!ids || !ids.length) return;
+    const sorted = ids.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    if (!sorted.length) return;
+    const key = sorted.join(',');
+    if (!key || key === R.skippedNotifiedIds) return;
+    R.skippedNotifiedIds = key;
+    showSkippedPagesBanner(sorted);
+  }
+
   function restructurePath(scope, pageId) {
     return scope === 'batch'
       ? `/api/batches/${R.batchId}/restructure`
@@ -3355,10 +3388,11 @@
     renderActions();
     try {
       const pageId = scope === 'page' ? R.currentPageId : null;
-      await api(restructurePath(scope, pageId), {
+      const response = await api(restructurePath(scope, pageId), {
         method: 'POST',
         body: force ? { force: true } : {},
       });
+      if (response && response.job) observeSkippedPages(response.job);
       toast(scope === 'batch' ? '已开始整批重新结构化' : '已开始重新结构化本页', 'info', 3500);
       startPolling(250);
       try { await refreshBatch({ reloadOnChange: false }); } catch (refreshError) { /* 轮询会接管 */ }
@@ -3609,6 +3643,12 @@
       R.reviewedAll = r.reviewedCheckbox.checked;
       updateConfirmButtons();
     });
+
+    if (r.restructureSkipClose) {
+      r.restructureSkipClose.addEventListener('click', () => {
+        if (r.restructureSkipBanner) r.restructureSkipBanner.hidden = true;
+      });
+    }
 
     r.filterChips.addEventListener('click', (event) => {
       const button = event.target.closest('.chip-filter');

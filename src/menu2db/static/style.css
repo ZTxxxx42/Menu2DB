@@ -346,6 +346,34 @@ body[data-page="upload"] .cap-inner {
   white-space: nowrap;
 }
 .banner-action:hover { background: var(--danger-soft); }
+.banner-warn {
+  border-color: var(--warn-line);
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
+}
+.banner-warn .banner-mark {
+  background: var(--warn);
+  color: var(--surface);
+}
+.banner-warn strong { color: var(--warn); }
+.banner-close {
+  flex: none;
+  align-self: flex-start;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.banner-close:hover { background: var(--surface-2); color: var(--ink); }
+.banner-wrap-tight .banner + .banner { margin-top: 8px; }
 .banner-copy strong { color: var(--danger); font-weight: 600; }
 .banner code {
   font-family: var(--font-mono);

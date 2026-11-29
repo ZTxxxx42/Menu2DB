@@ -49,7 +49,7 @@
 | MySQL / MariaDB | `mysql+pymysql://user:pass@127.0.0.1:3306/menu2db?charset=utf8mb4` |
 | PostgreSQL | `postgresql+psycopg://user:pass@127.0.0.1:5432/menu2db` |
 
-驱动（pymysql、psycopg）已随项目安装。切换数据库不会自动迁移旧数据；如需迁移请导出 CSV/JSON 后重新导入。
+驱动（pymysql、psycopg）已随项目安装。切换数据库不会自动迁移旧数据；如需迁移请先导出，再用数据库工具导入（当前没有内置导入接口）。
 
 ## 环境要求
 
@@ -112,3 +112,7 @@ uv run ruff check src
 - `dual` 模式成本约翻倍，适合高价值价目表。
 - 暂不支持 MongoDB 等非关系型数据库。
 - 长图/超长响应可能被截断，遇到时会提示切分。
+
+## 文档索引
+
+[架构说明](docs/architecture.md) · [故障排查](docs/troubleshooting.md) · [API 契约](docs/api-contract.md)

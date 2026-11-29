@@ -1,0 +1,386 @@
+"""LLM 适配层单测：预设能力、设置持久化、请求体、修复与退避。全部离网。"""
+
+from __future__ import annotations
+
+import io
+import json
+
+import httpx
+import pytest
+from PIL import Image
+
+from menu2db import llm
+from menu2db.config import Settings
+from menu2db.ocr import OcrLine, OcrPageResult
+
+_VALID_CONTENT = json.dumps(
+    {
+        "schema_version": "1.0",
+        "page": {"index": 1, "kind": "price_list", "language": "zh-CN", "notes": ""},
+        "categories": [],
+        "rows": [
+            {
+                "row_index": 1,
+                "name": "宫保鸡丁",
+                "price_text": "38元",
+                "price_kind": "fixed",
+                "price_min": 38,
+            }
+        ],
+        "page_warnings": [],
+    },
+    ensure_ascii=False,
+)
+
+
+def _settings(tmp_path, **overrides):
+    values = {
+        "data_dir": tmp_path,
+        "llm_provider": "deepseek",
+        "llm_model": "deepseek-flash",
+        "llm_base_url": "https://api.deepseek.com",
+        "llm_api_key": "sk-test",
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def _ocr():
+    return OcrPageResult(lines=(OcrLine("宫保鸡丁 38元", confidence=0.9),), width=100, height=50)
+
+
+def _png():
+    buffer = io.BytesIO()
+    Image.new("RGB", (10, 10), "white").save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+_REAL_HTTPX_CLIENT = httpx.Client
+
+
+def _install_mock(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = transport
+        return _REAL_HTTPX_CLIENT(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", factory)
+
+
+def _openai_response(content, finish_reason="stop", usage=(10, 20)):
+    return httpx.Response(
+        200,
+        json={
+            "choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
+            "usage": {"prompt_tokens": usage[0], "completion_tokens": usage[1]},
+        },
+    )
+
+
+def test_presets_include_capabilities(tmp_path):
+    settings = _settings(tmp_path, llm_provider="fake")
+    presets = {preset["id"]: preset for preset in llm.public_presets(settings)}
+    assert set(presets) >= {
+        "deepseek", "qwen", "zhipu", "moonshot", "openai", "ollama", "anthropic", "custom",
+    }
+    assert presets["deepseek"]["supports_text"] is True
+    assert presets["deepseek"]["supports_vision"] is True
+    assert "deepseek-flash" in presets["deepseek"]["vision_models"]
+    assert "qwen-vl-max" in presets["qwen"]["vision_models"]
+    assert presets["moonshot"]["supports_vision"] is False
+    assert presets["ollama"]["requires_key"] is False
+    for preset in presets.values():
+        assert "api_key" not in preset
+
+
+@pytest.mark.parametrize(
+    "provider,model,expected",
+    [
+        ("fake", "fake", True),
+        ("deepseek", "deepseek-flash", True),
+        ("deepseek", "deepseek-v4-pro", False),
+        ("qwen", "qwen-vl-max", True),
+        ("qwen", "qwen-plus", False),
+        ("openai", "gpt-5-mini", True),
+        ("moonshot", "moonshot-v1-8k", False),
+        ("custom", "my-model", True),
+        ("custom", "", False),
+    ],
+)
+def test_supports_vision_heuristic(provider, model, expected):
+    assert llm.supports_vision(provider, model) is expected
+
+
+def test_settings_file_persistence_and_key_retention(tmp_path):
+    settings = _settings(tmp_path, llm_api_key="")
+    saved = llm.save_llm_settings(provider="openai", model="gpt-5", api_key="sk-secret", settings=settings)
+    assert saved.provider == "openai"
+    assert saved.api_key == "sk-secret"
+    assert saved.source == "file"
+    assert (tmp_path / "llm_settings.json").is_file()
+
+    saved = llm.save_llm_settings(provider="openai", model="gpt-5-mini", api_key="", settings=settings)
+    assert saved.api_key == "sk-secret"
+    assert saved.model == "gpt-5-mini"
+
+    saved = llm.save_llm_settings(provider="openai", model="gpt-5-mini", api_key=None, settings=settings)
+    assert saved.api_key == "sk-secret"
+
+
+def test_public_api_never_returns_key(tmp_path):
+    settings = _settings(tmp_path, llm_api_key="")
+    llm.save_llm_settings(provider="openai", model="gpt-5", api_key="sk-secret", settings=settings)
+    public = llm.public_current(settings)
+    assert "api_key" not in public
+    presets_text = json.dumps(llm.public_presets(settings), ensure_ascii=False)
+    assert "sk-secret" not in presets_text
+    assert "sk-secret" not in json.dumps(public, ensure_ascii=False)
+
+
+def test_save_settings_validation(tmp_path):
+    settings = _settings(tmp_path, llm_api_key="")
+    with pytest.raises(ValueError, match="不支持的 provider"):
+        llm.save_llm_settings(provider="fake", model="x", settings=settings)
+    with pytest.raises(ValueError, match="不支持的 provider"):
+        llm.save_llm_settings(provider="nope", model="x", settings=settings)
+    with pytest.raises(ValueError, match="模型名不能为空"):
+        llm.save_llm_settings(provider="openai", model="", settings=settings)
+    with pytest.raises(ValueError, match="Base URL"):
+        llm.save_llm_settings(provider="custom", model="x", settings=settings)
+
+
+def test_missing_key_raises_config_error(tmp_path):
+    settings = _settings(tmp_path, llm_api_key="")
+    effective = llm.get_effective_llm(settings)
+    assert effective.configured is False
+    assert "API Key" in llm.missing_config_message(settings)
+    with pytest.raises(llm.LLMConfigError) as exc_info:
+        llm.get_structurer(settings)
+    assert exc_info.value.code == "llm_not_configured"
+
+
+def test_corrupt_or_invalid_settings_file_falls_back(tmp_path):
+    settings = _settings(tmp_path, llm_api_key="")
+    path = tmp_path / "llm_settings.json"
+    path.write_text("{bad json", encoding="utf-8")
+    assert llm.get_llm_settings(settings).source == "env"
+    path.write_text(json.dumps({"provider": "bogus"}), encoding="utf-8")
+    assert llm.get_llm_settings(settings).provider == "deepseek"
+
+
+def test_openai_text_request_body(tmp_path, monkeypatch):
+    captured = {}
+
+    def handler(request):
+        captured["url"] = str(request.url)
+        captured["headers"] = dict(request.headers)
+        captured["body"] = json.loads(request.content)
+        return _openai_response(_VALID_CONTENT)
+
+    _install_mock(monkeypatch, handler)
+    settings = _settings(tmp_path)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    result = provider.structure(_ocr(), page_index=1, total_pages=1)
+    assert result.page.rows[0].name == "宫保鸡丁"
+    assert captured["url"] == "https://api.deepseek.com/chat/completions"
+    assert captured["headers"]["authorization"] == "Bearer sk-test"
+    body = captured["body"]
+    assert body["model"] == "deepseek-flash"
+    assert body["temperature"] == 0
+    assert body["stream"] is False
+    assert body["response_format"] == {"type": "json_object"}
+    assert isinstance(body["messages"][1]["content"], str)
+    assert "OCR 文本行" in body["messages"][1]["content"]
+
+
+def test_openai_vision_request_body(tmp_path, monkeypatch):
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return _openai_response(_VALID_CONTENT)
+
+    _install_mock(monkeypatch, handler)
+    settings = _settings(tmp_path)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    provider.structure_image(_png(), page_index=1, total_pages=1)
+    content = captured["body"]["messages"][1]["content"]
+    assert content[0]["type"] == "text"
+    assert content[1]["type"] == "image_url"
+    assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_openai_json_mode_can_be_disabled(tmp_path, monkeypatch):
+    captured = {}
+
+    def handler(request):
+        captured["body"] = json.loads(request.content)
+        return _openai_response(_VALID_CONTENT)
+
+    _install_mock(monkeypatch, handler)
+    settings = _settings(tmp_path, llm_json_mode=False)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    provider.structure(_ocr(), page_index=1, total_pages=1)
+    assert "response_format" not in captured["body"]
+
+
+def test_anthropic_image_block_and_tokens(tmp_path, monkeypatch):
+    captured = {}
+
+    def handler(request):
+        captured["url"] = str(request.url)
+        captured["headers"] = dict(request.headers)
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "content": [{"type": "text", "text": _VALID_CONTENT}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 3, "output_tokens": 4},
+            },
+        )
+
+    _install_mock(monkeypatch, handler)
+    settings = _settings(tmp_path)
+    effective = llm.EffectiveLLM(
+        provider="anthropic", label="Anthropic", model="claude-sonnet-5-5",
+        base_url="https://api.anthropic.com", api_key="sk-ant",
+        protocol="anthropic", requires_key=True, configured=True,
+    )
+    provider = llm.AnthropicProvider(settings, effective)
+    result = provider.structure_image(_png(), page_index=1, total_pages=1)
+    assert captured["url"] == "https://api.anthropic.com/v1/messages"
+    assert captured["headers"]["x-api-key"] == "sk-ant"
+    assert captured["headers"]["anthropic-version"] == "2023-06-01"
+    blocks = captured["body"]["messages"][0]["content"]
+    assert blocks[0]["type"] == "image"
+    assert blocks[0]["source"]["type"] == "base64"
+    assert blocks[0]["source"]["media_type"] == "image/png"
+    assert blocks[1]["type"] == "text"
+    assert result.tokens_in == 3
+    assert result.tokens_out == 4
+    assert result.page.rows[0].name == "宫保鸡丁"
+
+
+def test_parse_extraction_content_fence_and_prose():
+    fenced = "```json\n" + _VALID_CONTENT + "\n```"
+    assert llm.parse_extraction_content(fenced).rows[0].name == "宫保鸡丁"
+    prose = "这里是结果：" + _VALID_CONTENT + " 结束"
+    assert llm.parse_extraction_content(prose).schema_version == "1.0"
+    with pytest.raises(llm.ExtractedJSONError):
+        llm.parse_extraction_content("")
+    with pytest.raises(llm.ExtractedJSONError):
+        llm.parse_extraction_content("完全不是 JSON")
+
+
+def test_one_repair_call_when_invalid_then_valid(tmp_path, monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        if len(calls) == 1:
+            return _openai_response("不是 JSON")
+        return _openai_response(_VALID_CONTENT, usage=(7, 8))
+
+    _install_mock(monkeypatch, handler)
+    settings = _settings(tmp_path)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    result = provider.structure(_ocr(), page_index=1, total_pages=1)
+    assert len(calls) == 2
+    assert "上一次的输出" in calls[1]["messages"][1]["content"]
+    assert result.tokens_in == 17
+    assert result.tokens_out == 28
+
+
+def test_truncated_output_raises(tmp_path, monkeypatch):
+    def handler(request):
+        return _openai_response("{}", finish_reason="length")
+
+    _install_mock(monkeypatch, handler)
+    settings = _settings(tmp_path)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    with pytest.raises(llm.LLMTruncatedError) as exc_info:
+        provider.structure(_ocr(), page_index=1, total_pages=1)
+    assert exc_info.value.code == "llm_truncated"
+    assert "截断" in exc_info.value.message
+
+
+def test_429_retries_then_succeeds(tmp_path, monkeypatch):
+    calls = []
+    delays = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, text="rate limited")
+        return _openai_response(_VALID_CONTENT)
+
+    _install_mock(monkeypatch, handler)
+    monkeypatch.setattr(llm.time, "sleep", delays.append)
+    settings = _settings(tmp_path, llm_max_retries=2)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    result = provider.structure(_ocr(), page_index=1, total_pages=1)
+    assert result.page.rows[0].name == "宫保鸡丁"
+    assert len(calls) == 2
+    assert delays == [2]
+
+
+def test_5xx_exhausts_retries(tmp_path, monkeypatch):
+    delays = []
+
+    def handler(request):
+        return httpx.Response(500, text="boom")
+
+    _install_mock(monkeypatch, handler)
+    monkeypatch.setattr(llm.time, "sleep", delays.append)
+    settings = _settings(tmp_path, llm_max_retries=1)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    with pytest.raises(llm.LLMRequestError) as exc_info:
+        provider.structure(_ocr(), page_index=1, total_pages=1)
+    assert "HTTP 500" in exc_info.value.message
+    assert delays == [2]
+
+
+def test_401_becomes_config_error(tmp_path, monkeypatch):
+    def handler(request):
+        return httpx.Response(401, text="unauthorized")
+
+    _install_mock(monkeypatch, handler)
+    settings = _settings(tmp_path)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    with pytest.raises(llm.LLMConfigError, match="鉴权失败"):
+        provider.structure(_ocr(), page_index=1, total_pages=1)
+
+
+def test_empty_choices_and_non_json_response(tmp_path, monkeypatch):
+    _install_mock(monkeypatch, lambda request: httpx.Response(200, json={"choices": []}))
+    settings = _settings(tmp_path)
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    with pytest.raises(llm.LLMResponseError, match="choices"):
+        provider.structure(_ocr(), page_index=1, total_pages=1)
+
+    _install_mock(monkeypatch, lambda request: httpx.Response(200, text="not-json"))
+    provider = llm.OpenAICompatProvider(settings, llm.get_effective_llm(settings))
+    with pytest.raises(llm.LLMResponseError, match="不是 JSON 响应"):
+        provider.structure(_ocr(), page_index=1, total_pages=1)
+
+
+def test_fake_structurer_errors(tmp_path):
+    settings = _settings(tmp_path, llm_provider="fake")
+    bad = llm.FakeStructurer(settings, fixture={"not": "a contract"})
+    with pytest.raises(llm.LLMResponseError, match="夹具不符合契约"):
+        bad.structure(_ocr(), page_index=1, total_pages=1)
+    failing = llm.FakeStructurer(settings, fixture=json.loads(_VALID_CONTENT), error="boom")
+    with pytest.raises(llm.LLMRequestError, match="boom"):
+        failing.structure(_ocr(), page_index=1, total_pages=1)
+    vision_failing = llm.FakeStructurer(
+        settings, fixture=json.loads(_VALID_CONTENT), vision_error="bad-vision"
+    )
+    with pytest.raises(llm.LLMRequestError, match="bad-vision"):
+        vision_failing.structure_image(_png(), page_index=1, total_pages=1)
+
+
+def test_test_llm_fake_ok(tmp_path):
+    settings = _settings(tmp_path, llm_provider="fake")
+    assert llm.test_llm(settings) == {"ok": True, "message": "Fake 模式可用（未发起网络请求）"}

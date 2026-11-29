@@ -335,6 +335,7 @@ class JobOut(BaseModel):
     total: int
     done: int
     running_page_id: int | None = None
+    skipped_page_ids: list[int] = Field(default_factory=list)
     errors: int = 0
     started_at: datetime
     finished_at: datetime | None = None

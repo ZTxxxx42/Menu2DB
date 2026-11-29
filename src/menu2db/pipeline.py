@@ -136,6 +136,7 @@ class Job:
     done: int = 0
     errors: int = 0
     running_page_id: int | None = None
+    skipped_page_ids: list[int] = field(default_factory=list)
     started_at: datetime = field(default_factory=now)
     finished_at: datetime | None = None
 
@@ -146,6 +147,7 @@ class Job:
             "total": self.total,
             "done": self.done,
             "running_page_id": self.running_page_id,
+            "skipped_page_ids": list(self.skipped_page_ids),
             "errors": self.errors,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -157,12 +159,22 @@ class JobRegistry:
         self._jobs: dict[int, Job] = {}
         self._lock = threading.Lock()
 
-    def start(self, batch_id: int, page_ids: list[int]) -> Job:
+    def start(
+        self,
+        batch_id: int,
+        page_ids: list[int],
+        skipped_page_ids: list[int] | None = None,
+    ) -> Job:
         with self._lock:
             current = self._jobs.get(batch_id)
             if current is not None and current.status in ("queued", "running"):
                 raise JobRunning("该批次已有识别任务在运行，请等待完成")
-            job = Job(batch_id=batch_id, page_ids=list(page_ids), total=len(page_ids))
+            job = Job(
+                batch_id=batch_id,
+                page_ids=list(page_ids),
+                total=len(page_ids),
+                skipped_page_ids=list(skipped_page_ids or []),
+            )
             if not page_ids:
                 job.status = "done"
                 job.finished_at = now()
@@ -367,6 +379,7 @@ def _start_extraction(
         else:
             selected = pages
 
+        skipped_page_ids: list[int] = []
         if restructure:
             if explicit:
                 missing_ocr = [page.id for page in selected if not page.raw_ocr]
@@ -375,12 +388,14 @@ def _start_extraction(
                         "所选页缺少 OCR 原始数据，无法重新结构化",
                         details={"page_ids": missing_ocr},
                     )
-            selected = [page for page in selected if page.raw_ocr]
-            if not selected:
-                raise NoOcrData(
-                    "没有可重新结构化的 OCR 数据",
-                    details={"batch_id": batch_id},
-                )
+            else:
+                skipped_page_ids = [page.id for page in selected if not page.raw_ocr]
+                selected = [page for page in selected if page.raw_ocr]
+                if not selected:
+                    raise NoOcrData(
+                        "没有可重新结构化的 OCR 数据",
+                        details={"batch_id": batch_id},
+                    )
 
         edited_pages: set[int] = set()
         if not force:
@@ -407,7 +422,7 @@ def _start_extraction(
                 details={"page_ids": [page.id for page in selected]},
             )
 
-        job = registry.start(batch_id, todo)
+        job = registry.start(batch_id, todo, skipped_page_ids=skipped_page_ids)
         batch.status = "recognizing"
         batch.provider = effective.provider
         batch.model = effective.model
@@ -1099,7 +1114,9 @@ def _persist_success(
         page = session.get(Page, page_id)
         if page is None:
             return
-        page.raw_ocr = payload.raw_ocr
+        # dual/vlm 失败或降级时 raw_ocr 可能为 None：不要用它覆盖已存 OCR，保证可「仅重新结构化」
+        if payload.raw_ocr is not None:
+            page.raw_ocr = payload.raw_ocr
         page.raw_response = payload.raw_response
         page.raw_secondary = payload.raw_secondary
         page.raw_json = payload.extraction.model_dump_json()

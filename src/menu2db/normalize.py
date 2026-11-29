@@ -176,6 +176,8 @@ _CATEGORY_SYNONYMS = {
     "冷菜": "凉菜",
     "面食": "主食",
     "饭类": "主食",
+    "面": "主食",
+    "饭": "主食",
     "饮品": "饮料",
     "酒水": "饮料",
     "甜点": "甜品",
@@ -296,7 +298,11 @@ def extract_unit_from_text(text: Any) -> str | None:
 # 价格解析
 # ---------------------------------------------------------------------------
 
-_NUMBER_TOKEN = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+_NUMBER_TOKEN = (
+    r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+    r"|\d{1,3}(?: \d{3})+(?:\.\d+)?"
+    r"|\d+(?:\.\d+)?"
+)
 _NUM_RE = re.compile(rf"-?(?:{_NUMBER_TOKEN})")
 _RANGE_RE = re.compile(
     rf"(?P<a>[¥￥]?\s*-?(?:{_NUMBER_TOKEN}))\s*(?:-|~|—|–|至|到)\s*(?P<b>[¥￥]?\s*-?(?:{_NUMBER_TOKEN}))"
@@ -305,6 +311,8 @@ _DISCOUNT_RE = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?|[一二三四五六七八九�
 _FREE_RE = re.compile(r"(免费|赠送|不收钱|不要钱|(?<![\d.,])0\s*元|零元|(?<![\d.,])0\.0+\s*元)")
 _MARKET_RE = re.compile(r"(时价|市价|面议|询价|另议|待定|以当日|按当日|实时价|按实价|价格面议|按市价)")
 _SLASH_AMBIGUOUS_RE = re.compile(r"\d{1,3}(?:,\d{3})*(?:\.\d+)?\s*/\s*\d")
+_SPACE_GROUPED_NUMBER_RE = re.compile(r"\d{1,3}(?: \d{3})+(?:\.\d+)?")
+_WHITESPACE_BETWEEN_DIGITS_RE = re.compile(r"\d\s+\d")
 _FROM_RE = re.compile(r"(起价|起步|起售|起订|以上|起)")
 _CN_NOISE_WORDS = (
     *_UNIT_WORDS,
@@ -387,6 +395,12 @@ def parse_price(
         return ParsedPrice(kind=PriceKind.MARKET.value, unit=unit)
 
     if _SLASH_AMBIGUOUS_RE.search(source):
+        return ParsedPrice(unit=unit, error=WarningCode.PRICE_UNPARSED.value)
+
+    # 空格作为千分位仅接受「1-3 位 + 空格 + 3 位」；否则视为两个数字（如 30 40）→ 无法解析
+    if _WHITESPACE_BETWEEN_DIGITS_RE.search(source) and not _SPACE_GROUPED_NUMBER_RE.search(
+        source
+    ):
         return ParsedPrice(unit=unit, error=WarningCode.PRICE_UNPARSED.value)
 
     is_from = bool(_FROM_RE.search(source))

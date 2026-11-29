@@ -433,6 +433,7 @@ class PaddleOcrMcpClient:
         self._ready = asyncio.Event()
         self._closed = asyncio.Event()
         self._session_lock = asyncio.Lock()
+        self._call_lock = asyncio.Lock()
         ready.set()
         try:
             loop.run_forever()
@@ -525,33 +526,38 @@ class PaddleOcrMcpClient:
                 raise OcrError("ocr_unavailable", f"OCR 服务不可用：{detail}")
 
     async def _call_async(self, image_data_url: str) -> OcrPageResult:
-        await self._ensure_ready_async()
-        session = self._session
-        if session is None:
-            raise OcrError("ocr_unavailable", "OCR 会话不可用")
-        arguments = {"input_data": image_data_url, "output_mode": "detailed"}
-        try:
-            result = await session.call_tool(
-                OCR_TOOL_NAME,
-                arguments,
-                read_timeout_seconds=self.timeout,
-            )
-        except OcrError:
-            raise
-        except Exception as exc:
-            raise OcrError("ocr_failed", f"调用 OCR 工具失败：{exc}") from exc
-        failed = bool(getattr(result, "is_error", False) or getattr(result, "isError", False))
-        texts = [
-            text
-            for block in (getattr(result, "content", None) or [])
-            if isinstance((text := getattr(block, "text", None)), str) and text.strip()
-        ]
-        if failed:
-            detail = " ".join(texts)[:500] or "未知错误"
-            raise OcrError("ocr_failed", f"OCR 服务返回错误：{detail}")
-        if not texts:
-            raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
-        return parse_ocr_texts(texts)
+        # OCR 子进程 CPU 密集且 MCP 写流不可并发交错：会话级锁串行整个请求生命周期。
+        # 超时重建同样需要先拿到该锁，避免杀掉其他在途请求。
+        if self._call_lock is None:
+            raise OcrError("ocr_unavailable", "OCR 会话未初始化")
+        async with self._call_lock:
+            await self._ensure_ready_async()
+            session = self._session
+            if session is None:
+                raise OcrError("ocr_unavailable", "OCR 会话不可用")
+            arguments = {"input_data": image_data_url, "output_mode": "detailed"}
+            try:
+                result = await session.call_tool(
+                    OCR_TOOL_NAME,
+                    arguments,
+                    read_timeout_seconds=self.timeout,
+                )
+            except OcrError:
+                raise
+            except Exception as exc:
+                raise OcrError("ocr_failed", f"调用 OCR 工具失败：{exc}") from exc
+            failed = bool(getattr(result, "is_error", False) or getattr(result, "isError", False))
+            texts = [
+                text
+                for block in (getattr(result, "content", None) or [])
+                if isinstance((text := getattr(block, "text", None)), str) and text.strip()
+            ]
+            if failed:
+                detail = " ".join(texts)[:500] or "未知错误"
+                raise OcrError("ocr_failed", f"OCR 服务返回错误：{detail}")
+            if not texts:
+                raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
+            return parse_ocr_texts(texts)
 
     def _reset_now(self) -> None:
         loop = self._loop
@@ -563,19 +569,20 @@ class PaddleOcrMcpClient:
             logger.debug("重置 OCR 会话失败", exc_info=True)
 
     async def _reset_async(self) -> None:
-        if self._session_lock is None:
+        if self._session_lock is None or self._call_lock is None:
             return
-        async with self._session_lock:
-            if self._closed is not None:
-                self._closed.set()
-            task = self._serve_task
-            if task is not None and not task.done():
-                try:
-                    await asyncio.wait_for(task, timeout=10)
-                except Exception:  # noqa: BLE001
-                    task.cancel()
-            self._serve_task = None
-            self._session = None
+        # 先等在途调用结束（OCR 调用持有 _call_lock），再关闭会话。
+        async with self._call_lock, self._session_lock:
+                if self._closed is not None:
+                    self._closed.set()
+                task = self._serve_task
+                if task is not None and not task.done():
+                    try:
+                        await asyncio.wait_for(task, timeout=10)
+                    except Exception:  # noqa: BLE001
+                        task.cancel()
+                self._serve_task = None
+                self._session = None
 
     def ocr_image(self, path: Path) -> OcrPageResult:
         image_path = Path(path)
