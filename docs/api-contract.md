@@ -1,0 +1,57 @@
+# Menu2DB API 契约（前后端共同遵守）
+
+所有 `/api` 请求/响应均为 JSON（文件上传与导出除外）。错误统一：
+
+```json
+{"error": {"code": "vlm_not_configured", "message": "中文说明", "details": {}}}
+```
+
+## 实体
+
+```json
+Batch     {id, title, status, source_kind, page_count, provider, model, note,
+           created_at, updated_at, confirmed_at}
+Page      {id, idx, original_name, width, height, status, attempts, error}
+Category  {id, name, normalized_name, sort_order, page_id}
+Warning   {code, level, message}            // level: error | warn | info
+DraftItem {id, batch_id, page_id, source_row_index, order, category_id, category_name,
+           name, spec, description, price_text, price_kind,
+           price_min_cents, price_max_cents, currency, unit, confidence,
+           warnings: [Warning], extra, edited, updated_at}
+Summary   {rows, errors, warnings, low_confidence}
+Job       {batch_id, status, total, done, running_page_id, errors, started_at, finished_at}
+```
+
+- `status(batch)`：`draft | recognizing | ready | confirmed`
+- `status(page)`：`pending | running | ok | failed`
+- `price_kind`：`fixed | range | from | market | free | unknown`
+- 金额字段为**分**（整数，元×100）；UI 展示时除以 100，保留两位小数。
+
+## 端点
+
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| GET | `/api/health` | — | `{status:"ok", db:"ok"}` |
+| GET | `/api/config` | — | `{vlm:{provider, model, configured}, limits:{max_upload_mb, max_pdf_pages}}`（绝不返回 key） |
+| POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title` | 201 `{batch: Batch, pages: [Page]}` |
+| GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
+| GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |
+| DELETE | `/api/batches/{id}` | — | 204 |
+| POST | `/api/batches/{id}/recognize` | `{page_ids?: [int], force?: bool}` | 202 `{job: Job}`；已有任务/已确认 → 409 |
+| POST | `/api/pages/{id}/recognize` | `{force?: bool}` | 202 `{job: Job}`；存在 edited 行且未 force → 409 `edited_rows_present` |
+| GET | `/api/pages/{id}` | — | `{page: Page, items:[DraftItem], raw_json: object\|null}` |
+| GET | `/api/pages/{id}/image` | `?variant=processed\|original&max_w=1600` | image/*，支持 ETag |
+| PATCH | `/api/draft-items/{id}` | 可编辑字段：`name,spec,description,price_text,price_kind,price_min_cents,price_max_cents,category_name,unit,extra` | `{item: DraftItem, summary: Summary}` |
+| POST | `/api/batches/{id}/draft-items` | `{page_id?,category_name?,name,spec?,price_text?,unit?,extra?}` | 201 `{item: DraftItem, summary: Summary}` |
+| DELETE | `/api/draft-items/{id}` | — | 204 |
+| POST | `/api/batches/{id}/confirm` | `{reviewed_all: true}` | 201 `{items_created, batch: Batch}`；未勾选或有 error → 409 `confirm_blocked`（details 带问题行 id） |
+| GET | `/api/batches/{id}/export` | `?format=csv\|json\|xlsx` | 文件下载；仅 confirmed，否则 409 |
+
+## 行为约定
+
+- 上传按内容嗅探类型（PNG/JPEG/WebP/PDF），PDF 每页渲染成一张图；单文件 ≤ `max_upload_mb`，PDF ≤ `max_pdf_pages`。
+- 识别为后台线程池任务（`VLM_CONCURRENCY`），前端每 1.5s 轮询 `/api/batches/{id}` 的 `job` 与 `pages[].status`。
+- `RECOGNITION_MODE=inline` 时同步执行，接口仍返回 `{job}`（job.status 直接为 `done`），便于测试。
+- 服务启动时把残留 `running` 页重置为 `failed`，error="上次识别被中断"。
+- 导出列：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、置信度、来源页码、extra 拍平；CSV 用 utf-8-sig。
+- 仅绑定 127.0.0.1；图片发给第三方 VLM，README 需说明。
