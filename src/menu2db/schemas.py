@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SCHEMA_VERSION = "1.0"
 _CENT = Decimal("0.01")
@@ -135,6 +135,8 @@ class ExtractionPageInfo(BaseModel):
     kind: Literal["menu", "price_list", "service_list", "other"] = "other"
     language: str = "zh-CN"
     notes: str = ""
+    # 模型偶尔把页级告警写进 page.warnings；接受并合并到 page_warnings，避免整页失败。
+    warnings: list[WarningCode] = Field(default_factory=list)
 
 
 class ExtractionCategory(BaseModel):
@@ -179,6 +181,12 @@ class ExtractionPage(BaseModel):
     categories: list[ExtractionCategory] = Field(default_factory=list)
     rows: list[ExtractionRow] = Field(default_factory=list)
     page_warnings: list[WarningCode] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _merge_page_warnings(self) -> ExtractionPage:
+        if self.page.warnings:
+            self.page_warnings = list(dict.fromkeys([*self.page_warnings, *self.page.warnings]))
+        return self
 
 
 # ---------------------------------------------------------------------------

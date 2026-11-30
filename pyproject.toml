@@ -32,6 +32,7 @@ ocr = [
 # NVIDIA GPU 版；首次安装约 2GB CUDA 依赖：uv sync --extra ocr-gpu
 ocr-gpu = [
     "paddleocr-mcp>=0.8.5",
+    "paddleocr[doc-parser]>=3.7.0",
     "paddlepaddle-gpu==3.3.1",
 ]
 

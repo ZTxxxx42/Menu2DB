@@ -1765,6 +1765,7 @@ ocr = [
     { name = "paddleocr-mcp", extra = ["local-cpu"] },
 ]
 ocr-gpu = [
+    { name = "paddleocr", extra = ["doc-parser"] },
     { name = "paddleocr-mcp" },
     { name = "paddlepaddle-gpu" },
 ]
@@ -1782,6 +1783,7 @@ requires-dist = [
     { name = "jinja2", specifier = ">=3.1" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "openpyxl", specifier = ">=3.1" },
+    { name = "paddleocr", extras = ["doc-parser"], marker = "extra == 'ocr-gpu'", specifier = ">=3.7.0" },
     { name = "paddleocr-mcp", marker = "extra == 'ocr-gpu'", specifier = ">=0.8.5" },
     { name = "paddleocr-mcp", extras = ["local-cpu"], marker = "extra == 'ocr'", specifier = ">=0.8.5" },
     { name = "paddlepaddle-gpu", marker = "extra == 'ocr-gpu'", specifier = "==3.3.1", index = "https://www.paddlepaddle.org.cn/packages/stable/cu126/" },

@@ -52,6 +52,13 @@ def test_legal_contract_passes():
     assert page.rows[0].extra == {"条码": "A1"}
 
 
+def test_page_level_warnings_are_merged():
+    doc = _legal_doc()
+    doc["page"]["warnings"] = ["unreadable"]
+    page = ExtractionPage.model_validate(doc)
+    assert [warning.value for warning in page.page_warnings] == ["unreadable"]
+
+
 def _patch(doc: dict, **kwargs):
     changed = dict(doc)
     changed.update(kwargs)
