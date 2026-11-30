@@ -12,16 +12,18 @@ from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
+from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import exporters, imaging, llm, normalize, ocr, pipeline
+from . import database_admin, exporters, imaging, llm, normalize, ocr, pipeline
 from .config import Settings, get_settings
 from .db import get_session, init_db
+from .errors import ApiError, error_payload
 from .models import Batch, Category, DraftItem, Item, Page
 from .schemas import (
     WARNING_LEVELS,
@@ -34,6 +36,7 @@ from .schemas import (
     CategoryOut,
     ConfirmRequest,
     ConfirmResponse,
+    DatabaseSettingsPayload,
     DraftItemCreate,
     DraftItemOut,
     DraftItemPatch,
@@ -67,23 +70,7 @@ TEMPLATES_DIR = _first_dir(PACKAGE_DIR / "templates", PROJECT_DIR / "templates")
 STATIC_DIR = _first_dir(PACKAGE_DIR / "static", PROJECT_DIR / "static")
 
 
-class ApiError(Exception):
-    def __init__(
-        self,
-        status_code: int,
-        code: str,
-        message: str,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.code = code
-        self.message = message
-        self.details = details or {}
-
-
-def error_payload(code: str, message: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
-    return {"error": {"code": code, "message": message, "details": details or {}}}
+# ApiError / error_payload 统一由 .errors 提供（此处保留模块级名称，兼容既有引用）。
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -325,6 +312,44 @@ def test_llm_settings(
         model=payload.model,
         base_url=payload.base_url,
         api_key=payload.api_key,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 数据库设置（SQLite / MySQL / PostgreSQL 运行时切换）
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/settings/database")
+def get_database_settings(settings: AppSettings) -> dict[str, Any]:
+    return database_admin.describe(settings)
+
+
+@router.post("/api/settings/database/test")
+def test_database_settings(
+    settings: AppSettings,
+    payload: DatabaseSettingsPayload | None = None,
+) -> dict[str, Any]:
+    # 连接失败也返回 200 + ok=false；payload 为空时测试当前配置。
+    return database_admin.test_connection(payload, settings)
+
+
+@router.put("/api/settings/database")
+def update_database_settings(
+    payload: DatabaseSettingsPayload,
+    settings: AppSettings,
+) -> dict[str, Any]:
+    return database_admin.switch_database(payload, settings)
+
+
+@router.get("/api/database/export.db")
+def export_database(settings: AppSettings) -> FileResponse:
+    path = database_admin.export_sqlite_snapshot(settings)
+    return FileResponse(
+        path=str(path),
+        filename=database_admin.export_filename(),
+        media_type="application/vnd.sqlite3",
+        background=BackgroundTask(database_admin.cleanup_temp_file, str(path)),
     )
 
 
