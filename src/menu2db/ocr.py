@@ -15,10 +15,12 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -43,6 +45,24 @@ OCR_MODEL_OPTIONS = (
     },
 )
 _OCR_MODEL_IDS = {option["id"] for option in OCR_MODEL_OPTIONS}
+
+# PaddleOCR-VL 与 PP-OCRv6 共用同一个 MCP 服务，但工具名与返回格式不同。
+# 模型名由 ocr_settings 固定为 PaddleOCR-VL-1.6；这里只用于选择工具，不进入白名单。
+PADDLE_VL_MODEL = "PaddleOCR-VL-1.6"
+_PPOCR_TOOL = "ocr"
+_PADDLE_VL_TOOL = "paddleocr_vl"
+# VL 返回 Markdown：去掉 HTML/img 标签、空行，以及 Markdown 表格分隔线。
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+_TABLE_SEPARATOR_RE = re.compile(
+    r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$"
+)
+_PAGES_LINE_RE = re.compile(r"^Pages:\s*\d+\s*$", re.IGNORECASE)
+
+
+def _mcp_tool_for_model(model: object) -> str:
+    """按模型名选择 MCP 工具：PaddleOCR-VL 系列走文档解析，其余走 PP-OCR。"""
+    name = str(model or "").strip()
+    return _PADDLE_VL_TOOL if name.startswith("PaddleOCR-VL") else _PPOCR_TOOL
 
 
 def normalize_ocr_model(value: object) -> str:
@@ -306,6 +326,52 @@ def parse_ocr_texts(texts: list[str]) -> OcrPageResult:
         return _merge_ocr_results(pages)
 
 
+def parse_vl_markdown(text: str) -> OcrPageResult:
+    """解析 PaddleOCR-VL 的 Markdown 输出。
+
+    去掉 HTML/img 标签、空行、Markdown 表格分隔线与 MCP 追加的 `Pages: N`，
+    其余按行生成 OcrLine（VL 不返回 bbox 与置信度）。raw 保留原始格式标识
+    与 text_lines，便于前端/大模型复用。
+    """
+    cleaned = _HTML_TAG_RE.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    stripped = cleaned.strip()
+    if not stripped:
+        raise OcrError("ocr_failed", "OCR 服务未检测到文字内容")
+    if stripped.startswith("{") and '"error"' in stripped:
+        raise OcrError("ocr_failed", "OCR 服务未检测到文字内容")
+
+    lines: list[OcrLine] = []
+    for raw_line in cleaned.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _PAGES_LINE_RE.match(line):
+            continue
+        if _TABLE_SEPARATOR_RE.match(line):
+            continue
+        lines.append(OcrLine(text=line))
+    if not lines:
+        raise OcrError("ocr_failed", "OCR 服务未检测到文字内容")
+    joined = "\n".join(line.text for line in lines)
+    return OcrPageResult(
+        lines=tuple(lines),
+        text=joined,
+        confidence=None,
+        raw={
+            "format": "markdown",
+            "text": joined,
+            "text_lines": [line.to_dict() for line in lines],
+        },
+    )
+
+
+def parse_vl_texts(texts: list[str]) -> OcrPageResult:
+    """合并 VL 的多个 TextContent（detailed 模式会追加 Pages 行）后按 Markdown 解析。"""
+    if not texts:
+        raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
+    return parse_vl_markdown("\n".join(texts))
+
+
 def _mark_rotated_bboxes(
     result: OcrPageResult, width: int, height: int
 ) -> OcrPageResult:
@@ -558,28 +624,37 @@ def _resolve_python(raw: str) -> str | None:
 
 @lru_cache(maxsize=8)
 def _ocr_python_has_module(python: str) -> bool:
-    """真实 OCR 环境是否装好 paddleocr_mcp（结果缓存，安装后需重启服务）。"""
-    try:
-        result = subprocess.run(
-            [
-                python,
-                "-c",
-                (
-                    "import importlib.util, sys; "
-                    "sys.exit(0 if importlib.util.find_spec('paddleocr_mcp') else 1)"
-                ),
-            ],
-            capture_output=True,
-            timeout=20,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return result.returncode == 0
+    """真实 OCR 环境是否装好 paddleocr_mcp（结果缓存，安装后需重启服务）。
+
+    Windows 上进程创建偶发 WinError 5（尤其紧跟在一次失败子进程之后），
+    重试一次再判定不可用，避免把瞬时错误缓存成"未安装"。
+    """
+    command = [
+        python,
+        "-c",
+        (
+            "import importlib.util, sys; "
+            "sys.exit(0 if importlib.util.find_spec('paddleocr_mcp') else 1)"
+        ),
+    ]
+    for attempt in range(2):
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                timeout=20,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            if attempt == 0:
+                time.sleep(0.2)
+            continue
+        return result.returncode == 0
+    return False
 
 
 def paddle_ocr_available(settings: Settings | None = None) -> bool:
-    """PP-OCRv6 依赖的本地 PaddleOCR MCP 是否可用。"""
+    """本地 PaddleOCR MCP 是否可用（PP-OCRv6 与 PaddleOCR-VL 共用）。"""
     settings = settings or get_settings()
     if settings.ocr_mode == "fake":
         return True
@@ -594,16 +669,28 @@ def paddle_ocr_available(settings: Settings | None = None) -> bool:
     return python is not None and _ocr_python_has_module(python)
 
 
+def paddle_vl_cache_dir(settings: Settings | None = None) -> Path:
+    """PaddleOCR-VL 模型缓存目录：<OCR_CACHE_HOME>/official_models/PaddleOCR-VL-1.6。"""
+    settings = settings or get_settings()
+    return Path(settings.ocr_cache_home).expanduser() / "official_models" / PADDLE_VL_MODEL
+
+
+def paddle_vl_model_cached(settings: Settings | None = None) -> bool:
+    """VL 权重是否已缓存，仅供 UI/hint 展示。
+
+    未缓存不代表不可用：首次识别会从官方源下载约 1.9GB 模型。
+    """
+    return (paddle_vl_cache_dir(settings) / "model.safetensors").is_file()
+
+
 def ocr_available(settings: Settings | None = None) -> bool:
     """按有效 OCR provider 判断是否具备识别条件（配置层面，不发网络请求）。"""
     settings = settings or get_settings()
     from .ocr_settings import get_effective_ocr
 
     effective = get_effective_ocr(settings)
-    if effective.provider == "paddle_ppocr":
+    if effective.provider in ("paddle_ppocr", "paddle_vl"):
         return paddle_ocr_available(settings)
-    if effective.provider == "paddle_vl":
-        return False
     return effective.configured
 
 
@@ -629,9 +716,9 @@ def get_ocr_provider(settings: Settings | None = None) -> OcrProvider:
             settings.model_copy(update={"ocr_model": effective.model})
         )
     if effective.provider == "paddle_vl":
-        raise OcrError(
-            "ocr_unavailable",
-            "PaddleOCR-VL 尚未适配，暂不可用；请改用 PP-OCRv6 或 OpenAI 兼容 OCR",
+        # VL 模型名固定为 PaddleOCR-VL-1.6，由 MCP 工具 paddleocr_vl 承担识别。
+        return PaddleOcrMcpClient(
+            settings.model_copy(update={"ocr_model": PADDLE_VL_MODEL})
         )
     if not effective.base_url:
         raise OcrError("ocr_unavailable", f"{effective.label} 未配置 Base URL")
@@ -787,19 +874,29 @@ class PaddleOcrMcpClient:
             session = self._session
             if session is None:
                 raise OcrError("ocr_unavailable", "OCR 会话不可用")
-            arguments = {
-                "input_data": image_data_url,
-                "output_mode": "detailed",
-                "return_images": False,
-                "runtime_params": {
-                    "use_doc_orientation_classify": True,
-                    "use_doc_unwarping": True,
-                    "use_textline_orientation": True,
-                },
-            }
+            tool = _mcp_tool_for_model(self.settings.ocr_model)
+            if tool == _PADDLE_VL_TOOL:
+                # VL 走文档解析：不传方向校正参数（MCP 未初始化这些预处理器，开启会报错），
+                # 也不覆盖 max_new_tokens，沿用 PaddleOCR-VL 默认的 8192，避免长菜单被截断。
+                arguments = {
+                    "input_data": image_data_url,
+                    "output_mode": "detailed",
+                    "return_images": False,
+                }
+            else:
+                arguments = {
+                    "input_data": image_data_url,
+                    "output_mode": "detailed",
+                    "return_images": False,
+                    "runtime_params": {
+                        "use_doc_orientation_classify": True,
+                        "use_doc_unwarping": True,
+                        "use_textline_orientation": True,
+                    },
+                }
             try:
                 result = await session.call_tool(
-                    "ocr",
+                    tool,
                     arguments,
                     read_timeout_seconds=self.timeout,
                 )
@@ -818,6 +915,8 @@ class PaddleOcrMcpClient:
                 raise OcrError("ocr_failed", f"OCR 服务返回错误：{detail}")
             if not texts:
                 raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
+            if tool == _PADDLE_VL_TOOL:
+                return parse_vl_texts(texts)
             return parse_ocr_texts(texts)
 
     def _reset_now(self) -> None:

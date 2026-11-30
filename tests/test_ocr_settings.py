@@ -43,7 +43,8 @@ def test_public_ocr_settings_lists_engines_without_key(tmp_path):
     assert data["api_key_set"] is False
     assert "api_key" not in data
     paddle_vl = next(option for option in data["options"] if option["id"] == "paddle_vl")
-    assert paddle_vl["available"] is False
+    assert paddle_vl["available"] is True
+    assert "1.9GB" in paddle_vl["hint"]
     custom = next(option for option in data["options"] if option["id"] == "custom_openai")
     assert custom["requires_key"] is False
 
@@ -124,8 +125,8 @@ def test_custom_ocr_endpoint_test(tmp_path, monkeypatch):
     assert result["ok"] is True
 
 
-def test_paddle_vl_is_explicitly_unavailable(tmp_path):
+def test_paddle_vl_is_available_when_mcp_installed(tmp_path):
     settings = _settings(tmp_path)
     result = ocr_settings.test_ocr(settings, provider="paddle_vl")
-    assert result["ok"] is False
-    assert "尚未适配" in str(result["message"])
+    assert result["ok"] is True
+    assert "PaddleOCR-VL" in str(result["message"])

@@ -43,7 +43,6 @@ class OcrProviderOption:
     default_base_url: str = ""
     requires_base_url: bool = False
     requires_key: bool = False
-    always_unavailable: bool = False
     hint: str = ""
 
 
@@ -60,8 +59,7 @@ OCR_PROVIDER_OPTIONS: dict[str, OcrProviderOption] = {
         label="PaddleOCR-VL-1.6（本地）",
         description="文档视觉大模型，复杂版面与表格更稳",
         default_model=PADDLE_VL_MODEL,
-        always_unavailable=True,
-        hint="需下载约 1.9GB 模型，当前版本尚未接入该适配器，暂不可用",
+        hint="首次使用下载约 1.9GB 模型到 OCR_CACHE_HOME；CPU 较慢，GPU 更快",
     ),
     "qwen3_vl": OcrProviderOption(
         id="qwen3_vl",
@@ -104,10 +102,8 @@ class EffectiveOcr:
 
     @property
     def configured(self) -> bool:
-        """配置层面的可用性；PP-OCRv6 的 MCP 可用性另行检查。"""
-        if self.provider == "paddle_vl":
-            return False
-        if self.provider == "paddle_ppocr":
+        """配置层面的可用性；本地 MCP 的可用性另行调用 paddle_ocr_available 检查。"""
+        if self.provider in ("paddle_ppocr", "paddle_vl"):
             return True
         return bool(self.model) and bool(self.base_url) and (
             bool(self.api_key) or not self.requires_key
@@ -388,11 +384,9 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
 def _effective_available(effective: EffectiveOcr, settings: Settings) -> bool:
     from .ocr import paddle_ocr_available
 
-    if effective.provider == "paddle_ppocr":
+    if effective.provider in ("paddle_ppocr", "paddle_vl"):
         # fake 模式用 FakeOcrProvider 顶替本地 MCP，保持既有测试语义。
         return True if settings.ocr_mode == "fake" else paddle_ocr_available(settings)
-    if effective.provider == "paddle_vl":
-        return False
     if not effective.configured:
         return False
     if effective.provider in ("qwen3_vl", "deepseek_ocr"):
@@ -414,10 +408,8 @@ def _public_option(
 ) -> dict[str, Any]:
     from .ocr import paddle_ocr_available
 
-    if option.id == "paddle_ppocr":
+    if option.id in ("paddle_ppocr", "paddle_vl"):
         available = True if settings.ocr_mode == "fake" else paddle_ocr_available(settings)
-    elif option.always_unavailable:
-        available = False
     elif option.id == "custom_openai":
         available = effective.provider == option.id and effective.configured
     else:
@@ -505,7 +497,7 @@ def test_ocr(
         except ValueError as exc:
             return {"ok": False, "message": str(exc)}
 
-    from .ocr import paddle_ocr_available
+    from .ocr import paddle_ocr_available, paddle_vl_model_cached
 
     if effective.provider == "paddle_ppocr":
         if paddle_ocr_available(settings):
@@ -515,9 +507,19 @@ def test_ocr(
             "message": "本地 OCR 不可用：请检查 OCR_MODE、OCR_PYTHON 配置与 paddleocr-mcp 安装",
         }
     if effective.provider == "paddle_vl":
+        if not paddle_ocr_available(settings):
+            return {
+                "ok": False,
+                "message": "本地 OCR 不可用：请检查 OCR_MODE、OCR_PYTHON 配置与 paddleocr-mcp 安装",
+            }
+        if paddle_vl_model_cached(settings):
+            return {
+                "ok": True,
+                "message": "PaddleOCR-VL-1.6 本地 OCR 已可用（模型已缓存）",
+            }
         return {
-            "ok": False,
-            "message": "PaddleOCR-VL 尚未适配，暂不可用（需下载约 1.9GB 模型）",
+            "ok": True,
+            "message": "PaddleOCR-VL-1.6 本地 OCR 已可用；首次识别会下载约 1.9GB 模型",
         }
     if not effective.base_url:
         return {"ok": False, "message": "请填写 Base URL"}

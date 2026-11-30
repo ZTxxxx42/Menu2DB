@@ -1099,9 +1099,11 @@
   /* --------------------------- OCR 引擎设置 --------------------------- */
 
   const OCR_ENGINE_LOCAL = 'paddle_ppocr';
-  const OCR_ENGINE_UNSUPPORTED = 'paddle_vl';
+  const OCR_ENGINE_VL = 'paddle_vl';
   const OCR_ENGINE_CUSTOM = 'custom_openai';
   const OCR_KEY_OPTIONAL = new Set(['qwen3_vl', 'deepseek_ocr', OCR_ENGINE_CUSTOM]);
+  // 后端 hint 若仍是旧文案（“尚未接入”），前端用这条覆盖，保证能力与代价提示准确。
+  const OCR_VL_HINT = '首次使用需下载约 1.9GB 模型，CPU 较慢；GPU 更快。';
 
   function setupOcrEngineButton() {
     const button = byId('ocr-settings');
@@ -1173,11 +1175,20 @@
       };
     }
 
-    function isLocal(option) { return Boolean(option) && option.id === OCR_ENGINE_LOCAL; }
-    function isUnsupported(option) { return Boolean(option) && option.id === OCR_ENGINE_UNSUPPORTED; }
+    function isLocal(option) {
+      return Boolean(option) && (option.id === OCR_ENGINE_LOCAL || option.id === OCR_ENGINE_VL);
+    }
     function recommendedModel(option) {
       const match = /ollama\s+pull\s+(\S+)/i.exec(String((option && option.hint) || ''));
       return match ? match[1].replace(/[.,;，。；、)）]+$/, '') : '';
+    }
+    // paddle_vl 始终展示下载量/CPU-GPU 差异提示，不被后端旧 hint 或空 hint 丢失。
+    function displayHint(option) {
+      const text = String((option && option.hint) || '').trim();
+      if (!option || option.id !== OCR_ENGINE_VL) return text;
+      if (/尚未接入|暂不可用|暂不支持/.test(text)) return OCR_VL_HINT;
+      if (/1\.9\s*GB/i.test(text) && /CPU/i.test(text)) return text;
+      return text ? `${text.replace(/[。；;]\s*$/, '')}；${OCR_VL_HINT}` : OCR_VL_HINT;
     }
 
     const providerSelect = make('select');
@@ -1186,9 +1197,7 @@
     for (const option of options) {
       const node = document.createElement('option');
       node.value = option.id;
-      let suffix = '';
-      if (isUnsupported(option)) suffix = '（暂未适配）';
-      else if (option.available === false) suffix = '（未检测到）';
+      const suffix = option.available === false ? '（未检测到）' : '';
       node.textContent = `${option.label || option.id}${suffix}`;
       providerSelect.append(node);
     }
@@ -1294,12 +1303,11 @@
 
     function syncActions() {
       const option = selectedOption();
-      const unsupported = isUnsupported(option);
       if (modalState.ok && !modalState.busy) {
-        modalState.ok.disabled = !option || unsupported;
-        modalState.ok.title = unsupported ? '该 OCR 引擎暂未适配，无法保存' : '';
+        modalState.ok.disabled = !option;
+        modalState.ok.title = '';
       }
-      testButton.disabled = !option || unsupported || testing;
+      testButton.disabled = !option || testing;
       testButton.title = isLocal(option) ? '检查本地 OCR 环境' : '';
     }
 
@@ -1308,14 +1316,10 @@
       if (!option) return;
       const saved = option.id === savedProvider;
       const local = isLocal(option);
-      const unsupported = isUnsupported(option);
       const recModel = recommendedModel(option);
 
       optionTitle.textContent = option.label || option.id;
-      if (unsupported) {
-        optionBadge.className = 'badge badge-error';
-        optionBadge.textContent = '暂未适配';
-      } else if (option.available === false) {
+      if (option.available === false) {
         optionBadge.className = 'badge badge-ready';
         optionBadge.textContent = '未检测到';
       } else {
@@ -1327,11 +1331,11 @@
       optionDesc.hidden = !option.description;
 
       clear(optionHint);
-      const hintText = String(option.hint || '').trim();
+      const hintText = displayHint(option);
       optionHint.hidden = !hintText;
       if (hintText) appendHint(optionHint, hintText);
 
-      fields.hidden = local || unsupported;
+      fields.hidden = local;
       baseInput.value = saved
         ? (data.base_url || '')
         : (recModel ? 'http://127.0.0.1:11434/v1' : '');
@@ -1368,10 +1372,14 @@
         keyHint.textContent = '可选；本地服务通常无需 API Key。';
       }
 
-      if (local) {
+      if (option.id === OCR_ENGINE_VL) {
+        if (option.available === false) {
+          setNotice('本机尚未检测到可用的 PaddleOCR-VL 运行环境；仍可先保存配置，首次运行会下载模型。', 'warn');
+        } else {
+          setNotice('', '');
+        }
+      } else if (local) {
         setNotice('使用本地 PP-OCRv6，无需连接参数。', 'muted');
-      } else if (unsupported) {
-        setNotice('视觉版 PaddleOCR-VL 暂未适配，暂不支持在此切换。模型下载约 1.9GB。', 'error');
       } else if (option.available === false) {
         let text = '未检测到可用的运行环境；仍可先保存配置。';
         if (recModel) text += ` 使用前请先安装 Ollama 并执行 ollama pull ${recModel}。`;
@@ -1390,7 +1398,6 @@
 
     function collect(option) {
       if (!option) throw new Error('请选择 OCR 引擎');
-      if (isUnsupported(option)) throw new Error('该 OCR 引擎暂未适配，暂不支持保存');
       const payload = { provider: option.id };
       if (isLocal(option)) return payload;
       const baseUrl = baseInput.value.trim();
@@ -1419,7 +1426,7 @@
 
     testButton.addEventListener('click', async () => {
       const option = selectedOption();
-      if (!option || isUnsupported(option)) return;
+      if (!option) return;
       let payload;
       try {
         payload = collect(option);

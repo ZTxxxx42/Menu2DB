@@ -189,6 +189,55 @@ def test_ocr_available_fake():
     assert ocr_available(settings) is True
 
 
+def test_mcp_tool_for_model_selects_vl():
+    assert ocr._mcp_tool_for_model("PaddleOCR-VL-1.6") == "paddleocr_vl"
+    assert ocr._mcp_tool_for_model("PP-OCRv6") == "ocr"
+    assert ocr._mcp_tool_for_model(None) == "ocr"
+
+
+def test_parse_vl_markdown_strips_tags_and_table_separators():
+    markdown = (
+        "热菜\n\n"
+        "| 菜名 | 价格 |\n"
+        "| --- | --- |\n"
+        "| 宫保鸡丁 | 38 |\n"
+        '<div style="text-align: center;">米饭 2</div>\n'
+        "Pages: 1\n"
+    )
+    result = ocr.parse_vl_markdown(markdown)
+    assert [line.text for line in result.lines] == [
+        "热菜",
+        "| 菜名 | 价格 |",
+        "| 宫保鸡丁 | 38 |",
+        "米饭 2",
+    ]
+    assert result.raw["format"] == "markdown"
+    assert all(line.bbox is None and line.confidence is None for line in result.lines)
+
+
+def test_parse_vl_markdown_rejects_empty_or_error():
+    with pytest.raises(OcrError, match="未检测到文字内容"):
+        ocr.parse_vl_markdown("  \n\n ")
+    with pytest.raises(OcrError, match="未检测到文字内容"):
+        ocr.parse_vl_markdown('{"error": "no text"}')
+    with pytest.raises(OcrError, match="未返回文本内容"):
+        ocr.parse_vl_texts([])
+
+
+def test_parse_vl_texts_joins_multiple_content():
+    result = ocr.parse_vl_texts(["第一行", "第二行\nPages: 2"])
+    assert [line.text for line in result.lines] == ["第一行", "第二行"]
+
+
+def test_paddle_vl_cache_detection(tmp_path):
+    settings = Settings(ocr_cache_home=str(tmp_path))
+    assert ocr.paddle_vl_model_cached(settings) is False
+    model_dir = ocr.paddle_vl_cache_dir(settings)
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.safetensors").write_bytes(b"x")
+    assert ocr.paddle_vl_model_cached(settings) is True
+
+
 def test_real_mcp_client_failure_has_chinese_error(tmp_path):
     """OCR Python 不存在时应在离线情况下给出中文错误，而不是吞掉异常。"""
     image = tmp_path / "page.png"
