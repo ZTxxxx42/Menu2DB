@@ -17,7 +17,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 from pydantic import ValidationError
@@ -69,58 +69,70 @@ LLM_PRESETS: dict[str, LLMPreset] = {
         "通义千问",
         PROTOCOL_OPENAI,
         "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        ("qwen-plus", "qwen-max", "qwen-turbo"),
+        ("qwen4-max", "qwen3.7-plus", "qwen3.8-flash"),
         True,
         supports_vision=True,
-        vision_models=("qwen-vl-max",),
+        vision_models=("qwen4-max", "qwen3.7-plus", "qwen3.8-omni-flash"),
     ),
     "zhipu": LLMPreset(
         "zhipu",
         "智谱 GLM",
         PROTOCOL_OPENAI,
         "https://open.bigmodel.cn/api/paas/v4",
-        ("glm-4.5", "glm-4-plus"),
+        ("glm-5.3", "glm-4.7", "glm-4.7-flashx"),
         True,
         supports_vision=True,
-        vision_models=("glm-4v",),
+        vision_models=("glm-5.3-flash", "glm-4.6v"),
     ),
     "moonshot": LLMPreset(
         "moonshot",
         "Moonshot Kimi",
         PROTOCOL_OPENAI,
         "https://api.moonshot.cn/v1",
-        ("moonshot-v1-8k", "moonshot-v1-32k"),
+        ("kimi-k3.1-pro", "kimi-k3", "kimi-k3.1-pro-highspeed"),
         True,
+        supports_vision=True,
+        vision_models=("kimi-k3.1-pro", "kimi-k3"),
     ),
     "openai": LLMPreset(
         "openai",
         "OpenAI",
         PROTOCOL_OPENAI,
         "https://api.openai.com/v1",
-        ("gpt-5", "gpt-5-mini"),
+        ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"),
         True,
         supports_vision=True,
-        vision_models=("gpt-5", "gpt-5-mini"),
+        vision_models=(
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+        ),
     ),
     "ollama": LLMPreset(
         "ollama",
         "Ollama（本地）",
         PROTOCOL_OPENAI,
         "http://127.0.0.1:11434/v1",
-        ("qwen2.5:7b",),
+        ("qwen3-vl:8b", "qwen2.5vl:7b", "gemma3:12b", "minicpm-v:8b"),
         False,
         supports_vision=True,
-        vision_models=("qwen2.5vl:7b", "qwen2.5vl"),
+        vision_models=("qwen3-vl:8b", "qwen2.5vl:7b", "gemma3:12b", "minicpm-v:8b", "llama3.2-vision:11b"),
     ),
     "anthropic": LLMPreset(
         "anthropic",
         "Anthropic",
         PROTOCOL_ANTHROPIC,
         "https://api.anthropic.com",
-        ("claude-sonnet-5-5",),
+        ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"),
         True,
         supports_vision=True,
-        vision_models=("claude-sonnet-5-5",),
+        vision_models=(
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+        ),
     ),
     "custom": LLMPreset(
         "custom",
@@ -421,8 +433,11 @@ _VISION_MODEL_HINTS = (
     "gpt-4o",
     "gpt-4.1",
     "gpt-5",
+    "gpt-6",
     "claude",
     "gemini",
+    "kimi-k3",
+    "gemma3",
     "llava",
     "internvl",
     "minicpm-v",
@@ -1090,6 +1105,139 @@ def get_structurer(
     """按有效设置构造结构化 provider；未配置时抛出可展示的中文错误。"""
     settings = settings or get_settings()
     return _build_structurer(effective or get_effective_llm(settings), settings)
+
+
+def model_options(provider: str, current: str | None = None) -> list[dict[str, object]]:
+    preset = LLM_PRESETS.get((provider or "").strip().lower())
+    ids = list(preset.models) if preset else []
+    if current and current.strip() and current.strip() not in ids:
+        ids.insert(0, current.strip())
+    return [
+        {"id": model_id, "label": model_id, "vision": supports_vision(provider, model_id)}
+        for model_id in ids
+    ]
+
+
+def discover_models(
+    settings: Settings | None = None,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
+) -> dict[str, object]:
+    """从服务商 /models 接口拉取当前模型；不支持时回退内置清单。"""
+    settings = settings or get_settings()
+    try:
+        if provider is None or not str(provider).strip():
+            effective = get_effective_llm(settings)
+        else:
+            preset = LLM_PRESETS.get(str(provider).strip().lower())
+            probe_model = (model or "").strip()
+            if not probe_model and preset and preset.models:
+                probe_model = preset.models[0]
+            effective = effective_from_override(
+                settings,
+                provider=provider,
+                model=probe_model or "probe",
+                base_url=base_url,
+                api_key=api_key,
+            )
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "models": [], "source": "preset", "message": f"读取设置失败：{exc}"}
+
+    preset = LLM_PRESETS.get(effective.provider)
+    fallback = model_options(effective.provider, effective.model)
+    if effective.provider in ("fake", "zhipu") or not effective.base_url:
+        message = "该服务商未提供官方模型列表接口，已显示内置模型清单" if effective.provider == "zhipu" else "已显示内置模型清单"
+        return {"ok": True, "models": fallback, "source": "preset", "message": message}
+    if effective.requires_key and not effective.api_key:
+        return {"ok": True, "models": fallback, "source": "preset", "message": "未配置 API Key，已显示内置模型清单"}
+
+    base = effective.base_url.rstrip("/")
+    headers: dict[str, str] = {}
+    if effective.provider == "anthropic":
+        url = f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
+        headers["anthropic-version"] = ANTHROPIC_VERSION
+        if effective.api_key:
+            headers["x-api-key"] = effective.api_key
+    else:
+        url = f"{base}/models"
+        if effective.api_key:
+            headers["Authorization"] = f"Bearer {effective.api_key}"
+    try:
+        with httpx.Client(timeout=min(15.0, float(settings.llm_timeout_seconds))) as client:
+            response = client.get(url, headers=headers)
+        if response.status_code >= 400:
+            return {
+                "ok": False,
+                "models": fallback,
+                "source": "preset",
+                "message": f"服务商未返回模型列表（HTTP {response.status_code}），已显示内置清单",
+            }
+        data = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        return {
+            "ok": False,
+            "models": fallback,
+            "source": "preset",
+            "message": f"拉取模型列表失败：{exc}；已显示内置清单",
+        }
+
+    raw_items: list[Any] = []
+    if isinstance(data, dict):
+        for key in ("data", "models"):
+            value = data.get(key)
+            if isinstance(value, list):
+                raw_items = value
+                break
+    elif isinstance(data, list):
+        raw_items = data
+    discovered: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        if isinstance(item, str):
+            model_id, metadata = item.strip(), {}
+        elif isinstance(item, dict):
+            model_id = str(item.get("id") or item.get("name") or item.get("model") or "").strip()
+            metadata = item
+        else:
+            continue
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        discovered.append(
+            {
+                "id": model_id,
+                "label": str(metadata.get("name") or model_id),
+                "vision": _discovered_vision(effective.provider, model_id, metadata),
+            }
+        )
+    if not discovered:
+        return {
+            "ok": False,
+            "models": fallback,
+            "source": "preset",
+            "message": "服务商返回的模型列表为空，已显示内置清单",
+        }
+    return {
+        "ok": True,
+        "models": discovered,
+        "source": "api",
+        "message": f"已从 {effective.label} 拉取 {len(discovered)} 个模型",
+    }
+
+
+def _discovered_vision(provider: str, model_id: str, metadata: dict[str, Any]) -> bool:
+    modalities = metadata.get("input_modalities")
+    if isinstance(modalities, list) and "image" in modalities:
+        return True
+    if metadata.get("supports_image_in") is True:
+        return True
+    capabilities = metadata.get("capabilities")
+    if isinstance(capabilities, dict) and capabilities.get("image_input") is True:
+        return True
+    return supports_vision(provider, model_id)
 
 
 def test_llm(

@@ -87,8 +87,8 @@ def test_presets_include_capabilities(tmp_path):
     assert presets["deepseek"]["supports_text"] is True
     assert presets["deepseek"]["supports_vision"] is True
     assert "deepseek-flash" in presets["deepseek"]["vision_models"]
-    assert "qwen-vl-max" in presets["qwen"]["vision_models"]
-    assert presets["moonshot"]["supports_vision"] is False
+    assert "qwen4-max" in presets["qwen"]["vision_models"]
+    assert presets["moonshot"]["supports_vision"] is True
     assert presets["ollama"]["requires_key"] is False
     for preset in presets.values():
         assert "api_key" not in preset
@@ -100,9 +100,10 @@ def test_presets_include_capabilities(tmp_path):
         ("fake", "fake", True),
         ("deepseek", "deepseek-flash", True),
         ("deepseek", "deepseek-v4-pro", False),
-        ("qwen", "qwen-vl-max", True),
-        ("qwen", "qwen-plus", False),
-        ("openai", "gpt-5-mini", True),
+        ("qwen", "qwen4-max", True),
+        ("qwen", "qwen3.8-flash", False),
+        ("openai", "gpt-6-luna", True),
+        ("moonshot", "kimi-k3", True),
         ("moonshot", "moonshot-v1-8k", False),
         ("custom", "my-model", True),
         ("custom", "", False),
@@ -110,6 +111,43 @@ def test_presets_include_capabilities(tmp_path):
 )
 def test_supports_vision_heuristic(provider, model, expected):
     assert llm.supports_vision(provider, model) is expected
+
+
+def test_discover_models_from_provider_api(tmp_path, monkeypatch):
+    settings = _settings(tmp_path, llm_api_key="sk-test")
+
+    def handler(request):
+        assert str(request.url).endswith("/models")
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "deepseek-flash",
+                        "name": "DeepSeek Flash",
+                        "input_modalities": ["text", "image"],
+                    },
+                    {"id": "deepseek-v4-pro", "input_modalities": ["text"]},
+                ]
+            },
+        )
+
+    _install_mock(monkeypatch, handler)
+    result = llm.discover_models(
+        settings, provider="deepseek", model="deepseek-flash", api_key="sk-test"
+    )
+    assert result["ok"] is True
+    assert result["source"] == "api"
+    vision = {item["id"]: item["vision"] for item in result["models"]}
+    assert vision == {"deepseek-flash": True, "deepseek-v4-pro": False}
+
+
+def test_discover_models_falls_back_without_provider_api(tmp_path):
+    settings = _settings(tmp_path, llm_api_key="")
+    result = llm.discover_models(settings, provider="zhipu", model="glm-5.3")
+    assert result["ok"] is True
+    assert result["source"] == "preset"
+    assert any(item["id"] == "glm-5.3" for item in result["models"])
 
 
 def test_settings_file_persistence_and_key_retention(tmp_path):

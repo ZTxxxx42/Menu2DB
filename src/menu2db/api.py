@@ -297,6 +297,22 @@ def update_llm_settings(payload: LLMSettingsUpdate, settings: AppSettings) -> di
     }
 
 
+@router.post("/api/settings/llm/models")
+def list_llm_models(
+    settings: AppSettings,
+    payload: LLMTestRequest | None = None,
+) -> dict[str, object]:
+    if payload is None:
+        return llm.discover_models(settings)
+    return llm.discover_models(
+        settings,
+        provider=payload.provider,
+        model=payload.model,
+        base_url=payload.base_url,
+        api_key=payload.api_key,
+    )
+
+
 @router.post("/api/settings/llm/test")
 def test_llm_settings(
     settings: AppSettings,

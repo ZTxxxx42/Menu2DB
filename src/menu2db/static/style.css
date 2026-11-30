@@ -1732,6 +1732,13 @@ body[data-page="review"] {
   flex-wrap: wrap;
   margin-top: 2px;
 }
+.settings-model-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: -2px;
+}
 .settings-result {
   min-width: 0;
   color: var(--ink-3);

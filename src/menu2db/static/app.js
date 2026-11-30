@@ -864,6 +864,13 @@
     modelField.append(modelInput, modelList, modelHint);
     root.append(modelField);
 
+    const modelTools = make('div', 'settings-model-tools');
+    const refreshModelsButton = make('button', 'btn btn-ghost btn-sm', '刷新可用模型');
+    refreshModelsButton.type = 'button';
+    const modelsStatus = make('span', 'field-hint', '');
+    modelTools.append(refreshModelsButton, modelsStatus);
+    root.append(modelTools);
+
     const baseUrlInput = make('input');
     baseUrlInput.type = 'text';
     baseUrlInput.id = 'ms-base-url';
@@ -904,11 +911,45 @@
       clear(modelList);
       for (const model of models || []) {
         if (model == null) continue;
+        const value = typeof model === 'object' ? model.id : model;
+        if (value == null || value === '') continue;
         const option = document.createElement('option');
-        option.value = String(model);
+        option.value = String(value);
+        if (typeof model === 'object' && model.label && model.label !== model.id) {
+          option.label = String(model.label);
+        }
         modelList.append(option);
       }
     }
+
+    async function refreshModelList(quiet = false) {
+      const provider = providerSelect.value;
+      if (!provider) return;
+      refreshModelsButton.disabled = true;
+      if (!quiet) modelsStatus.textContent = '正在拉取模型列表…';
+      try {
+        const response = await api('/api/settings/llm/models', {
+          method: 'POST',
+          body: {
+            provider,
+            model: modelInput.value.trim(),
+            base_url: baseUrlInput.value.trim(),
+            api_key: keyInput.value,
+          },
+        });
+        const models = response && Array.isArray(response.models) ? response.models : [];
+        fillModels(models);
+        const message = (response && response.message) || `可用模型 ${models.length} 个`;
+        modelsStatus.textContent = message;
+        if (!modelInput.value && models.length) modelInput.value = String(models[0].id || models[0]);
+      } catch (err) {
+        modelsStatus.textContent = `刷新失败：${err.message || '未知错误'}`;
+      } finally {
+        refreshModelsButton.disabled = false;
+      }
+    }
+
+    refreshModelsButton.addEventListener('click', () => refreshModelList(false));
 
     function updateKeyHint() {
       const preset = findPreset(providerSelect.value);
@@ -963,8 +1004,12 @@
       updatePresetHints();
     }
 
-    providerSelect.addEventListener('change', () => applyPreset(false));
+    providerSelect.addEventListener('change', () => {
+      applyPreset(false);
+      refreshModelList(true);
+    });
     applyPreset(true);
+    refreshModelList(true);
 
     function setResult(ok, message) {
       testResult.className = 'settings-result' +
