@@ -25,7 +25,7 @@
 1. **识别**：按所选模式得到候选行（分类 / 品名 / 规格 / 价格 / 备注）。
 2. **规则校验**：价格解析（区间价/起价/时价/免费/中文数字）、分类归一、重复与异常价检测，产生分级告警。
 3. **人工校对**：网页左图右表，低置信/异常/双读冲突行高亮，可增删改。
-4. **确认入库**：勾选"已核对"后事务写入数据库；支持导出 CSV / JSON / XLSX。
+4. **确认入库**：勾选"已核对"后事务写入数据库；随后下载交付包（`.db`、三种方言 SQL、CSV/XLSX、manifest）。
 
 价目表跨行业、字段不统一，数据模型采用通用核心字段**+ `extra` JSON 扩展列**，不为任何行业写死。
 
@@ -40,25 +40,37 @@
 
 `.env` 中的 `LLM_*` 是默认值；网页设置优先。
 
-同一弹窗会显示当前本地 OCR 模型：`PP-OCRv6`。目前不再提供其他 OCR 模型选项。
+本地 OCR 固定使用 `PP-OCRv6`，页面顶部显示其状态；「模型设置」只配置结构化模型，不再显示 OCR 模型选项。
 
-## 数据库支持
+## 数据库与交付包
 
-默认 SQLite，也可以在网页「数据库设置」中切换 MySQL / PostgreSQL，无需修改 `.env`：
+应用本地默认使用 SQLite（`data/menu2db.db`）；批次人工确认后，在校对页下载**交付包**：
 
-- 目标库必须为空；切换前会先把当前数据备份为 `data/backups/*.db`
-- 确认后自动迁移全部批次与价目数据，迁移校验通过才切换运行时连接
-- 有识别/结构化任务运行中时返回 409，需等待完成
-- 切换配置保存在本机 `data/db_settings.json`（含密码，已在 `.gitignore` 中）
-- 无论当前用哪种数据库，都可以「下载当前 .db」得到 SQLite 快照；SQLite 的 `.db` 文件是最终交付格式
+```text
+menu2db-batch-<id>.db              # SQLite，直接打开
+sql/schema-sqlite.sql              # 仅建表/索引
+sql/schema-mysql.sql
+sql/schema-postgresql.sql
+sql/full-sqlite.sql                # 建表 + 数据
+sql/full-mysql.sql
+sql/full-postgresql.sql
+data/items.csv
+data/items.xlsx
+manifest.json
+```
 
-| 数据库 | 说明 |
-|---|---|
-| SQLite（默认） | `data/menu2db.db` |
-| MySQL / MariaDB | 网页填写主机、端口、库名、用户名、密码 |
-| PostgreSQL | 网页填写主机、端口、库名、用户名、密码 |
+SQL 由确定性代码按数据库方言生成，**不调用大模型**，避免类型、转义、外键与注入问题。目标数据库导入示例：
 
-驱动（pymysql、psycopg）已随项目安装。`.env` 的 `DATABASE_URL` 只作为首次启动默认值，网页保存的配置优先。
+```bash
+# SQLite：直接使用 .db，或
+sqlite3 target.db < sql/full-sqlite.sql
+# MySQL
+mysql -u user -p target_db < sql/full-mysql.sql
+# PostgreSQL
+psql -d target_db -f sql/full-postgresql.sql
+```
+
+应用自身的存储仍可通过 `.env` 的 `DATABASE_URL` 改用 MySQL/PostgreSQL；普通使用建议保持 SQLite。交付包与 SQL 脚本不依赖应用在线，也不要求应用保存目标库密码。
 
 ## 环境要求
 

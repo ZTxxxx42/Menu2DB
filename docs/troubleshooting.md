@@ -264,11 +264,11 @@ LLM_MODEL=deepseek-flash
 
 ### 4.1 配置来源
 
-推荐在网页「数据库设置」选择 SQLite / MySQL / PostgreSQL 并填写连接信息，保存后自动迁移现有数据。`.env` 的 `DATABASE_URL` 只作为首次启动默认值；网页保存的 `data/db_settings.json` 优先。
+应用自身存储通过 `.env` 的 `DATABASE_URL` 配置，默认 SQLite `data/menu2db.db`。不再提供网页运行时切换数据库。
 
 | 数据库 | 说明 |
 |---|---|
-| SQLite（默认） | 固定 `data/menu2db.db`；.db 可直接交付 |
+| SQLite（默认） | `data/menu2db.db`；.db 可直接交付 |
 | MySQL / MariaDB | 使用 `pymysql` 驱动，已随项目安装 |
 | PostgreSQL | 使用 `psycopg` 驱动，已随项目安装 |
 
@@ -278,7 +278,6 @@ SQLite 连接会启用 `WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_
 
 - 应用启动时执行 `create_all`，只创建缺失的表；MySQL / PostgreSQL 需要先手动创建数据库和账号（SQLite 文件会按路径自动创建）。
 - 启动时还会执行有限的旧库兼容：为已有表补 `pages.raw_ocr`、`pages.raw_secondary`、`pages.extract_mode`、`batches.extract_mode` 四列。
-- 保存的数据库配置不可达时，启动会回退 `.env` 配置并记录警告，避免服务无法启动。
 
 ### 4.3 常见错误
 
@@ -291,21 +290,25 @@ SQLite 连接会启用 `WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_
 | 连接被拒绝 / 无法连接 | 主机、端口、服务未启动、防火墙 | 确认数据库服务与端口；检查连接串 |
 | `No module named 'pymysql'` / `'psycopg'` | 依赖未安装或环境不一致 | 在项目环境执行 `uv sync` |
 
-### 4.4 网页切换数据库
+### 4.4 导入交付包
 
-- 目标库必须为空（应用五张表行数全为 0）；非空返回 409 `database_not_empty`。
-- 有识别/结构化任务时返回 409 `database_busy`。
-- 切换前自动备份到 `data/backups/*.db`；迁移校验行数一致后才切换。
-- 切换完成无需重启；无论当前后端，均可「下载当前 .db」。
-- 密码留空表示沿用已保存密码；切换数据库类型时需要重新填写。
+确认批次后下载 `menu2db-batch-<id>-delivery.zip`：
+
+```bash
+sqlite3 target.db < sql/full-sqlite.sql
+mysql -u user -p target_db < sql/full-mysql.sql
+psql -d target_db -f sql/full-postgresql.sql
+```
+
+也可直接使用包内 `menu2db-batch-<id>.db`。目标库需先创建，脚本会在空库中建表并写入该批次数据。
 
 ### 4.5 没有迁移框架
 
 项目没有 Alembic 等迁移工具：
 
 - `create_all` 不会修改已有表的列类型，也不会删除列；除上述四个兼容列外，结构变更需要手工迁移。
-- 网页切换会自动迁移数据，但目标库必须为空；不支持把现有数据合并进非空库。
-- 已确认批次可以导出 CSV / JSON / XLSX，也可以下载完整 `.db` 快照。
+- 交付包中的 SQL 按数据库方言生成，不包含合并进非空库的逻辑。
+- 已确认批次除交付包外，仍可按需使用单格式导出接口。
 - 手工备份 SQLite 时建议先停止服务，连同 `-wal` / `-shm` 文件一起备份。
 
 ## 5. 隐私与安全

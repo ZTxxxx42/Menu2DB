@@ -209,23 +209,23 @@ erDiagram
 
 **边界**：不引入厂商 SDK；自定义 provider 需要用户自行保证 Base URL 与模型真实支持的能力；密钥只存本地，API 仅返回脱敏状态。
 
-### 5.5 OCR 模型设置
+### 5.5 本地 OCR 固定 PP-OCRv6
 
-**决策**：网页「模型设置」统一保存结构化模型与 OCR 模型。OCR 模型写入本机 `data/llm_settings.json`，有效值依次取本机设置、`.env` 的 `OCR_MODEL`、默认值 `PP-OCRv6`；`/api/config` 通过 `ocr.model` 返回有效值，通过 `ocr.models` 返回目录。
+**决策**：本地 OCR 固定 `PP-OCRv6`，不再在网页提供 OCR 模型选项；「模型设置」只配置结构化模型。`/api/config` 仍通过 `ocr.model` 返回有效值。
 
-**运行时规则**：当前仅支持 `PP-OCRv6`，启用文档方向分类、去扭曲与文本行方向分类。若方向校正后的 bbox 超出原图范围，则丢弃该页 bbox，避免校对页高亮错位。
+**运行时规则**：启用文档方向分类、去扭曲与文本行方向分类。方向校正后的 bbox 保留给大模型配对菜名与价格，并交换页面宽高；入库前清空行 bbox，避免校对页按旋转坐标高亮。
 
 **边界**：模型值必须通过白名单规范化，不能直接把任意字符串交给 OCR 子进程。PP-StructureV3、PaddleOCR-VL 等其他模型尚未开放。
 
-### 5.6 SQLAlchemy 通用模型，前端切换数据库
+### 5.6 SQLAlchemy 通用模型与交付包
 
-**决策**：用 SQLAlchemy 2.x 同步 ORM，默认 SQLite，可在网页「数据库设置」切换 SQLite / MySQL / PostgreSQL；核心字段通用，行业差异放入 `extra` JSON。运行时引擎与会话工厂通过代理对象原子替换，已导入的 `SessionLocal` 继续指向新连接。
+**决策**：应用默认 SQLite，通过 `DATABASE_URL` 可改用 MySQL / PostgreSQL；核心字段通用，行业差异放入 `extra` JSON。确认后的批次导出交付包：该批次 `.db`、三种方言的 schema/full SQL、CSV/XLSX 与 manifest。
 
-**理由**：批次、页面、草稿、正式数据天然是关系模型，需要外键级联与事务；SQLite 零配置适合本地单机，MySQL/PostgreSQL 便于多人或长期保存。前端切换避免用户修改 `.env`。
+**理由**：批次、页面、草稿、正式数据天然是关系模型，需要外键级联与事务；SQLite 零配置适合本地单机。生产库导入不应要求应用保存目标库密码或在迁移期间锁库，SQL 脚本更适合交付和归档。
 
-**迁移规则**：目标库五张业务表必须为空；切换前把当前数据导出为 `data/backups/*.db`，按外键顺序迁移并校验五表行数一致，成功后原子切换并持久化 `data/db_settings.json`。PostgreSQL 迁移后重置 id 序列。任一失败都不切换当前连接。`GET /api/database/export.db` 可随时从当前后端导出 SQLite 快照。
+**SQL 生成**：由确定性代码使用 SQLAlchemy 方言编译生成，不调用大模型。各数据库的标识符、自增/序列、布尔/时间与转义规则不同，因此分别生成 SQLite / MySQL / PostgreSQL 脚本；PostgreSQL 在数据后重置序列。
 
-**边界**：明确不支持 MongoDB 等非关系型数据库；没有 Alembic，`create_all` 只建缺失的表。目标库非空时拒绝覆盖；超大库迁移期间会持有写入锁。
+**边界**：明确不支持 MongoDB 等非关系型数据库；没有 Alembic，`create_all` 只建缺失的表。交付包不包含图片，不用于合并进非空目标库。
 
 ### 5.7 原始输出留档
 
