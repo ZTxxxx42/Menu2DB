@@ -84,13 +84,13 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 **现象**：第一次识别很慢，页面报「OCR 服务启动超时（300 秒）」；之后恢复正常。
 
-**原因**：首次 OCR 需要把所选模型下载到 `OCR_CACHE_HOME`（示例配置为 PP-OCRv6；PaddleOCR-VL-1.6 首次约 1.9GB）。下载耗时取决于网络，默认 `OCR_TIMEOUT_SECONDS=300` 可能不够。
+**原因**：首次 OCR 需要把所选模型下载到 `OCR_CACHE_HOME`（示例配置为 PP-OCRv6，首次使用时自动下载；PaddleOCR-VL-1.6 约 1.9GB，需手动下载，识别时不会触发）。下载耗时取决于网络，默认 `OCR_TIMEOUT_SECONDS=300` 可能不够。
 
 **处理**：
 
 1. 确认 `OCR_CACHE_HOME` 可写、磁盘空间充足、网络可访问模型下载源。
 2. 临时提高超时（允许范围 10–1800 秒），例如 `OCR_TIMEOUT_SECONDS=900`，重启后重试。
-3. 成功识别一页后模型会缓存，后续启动通常明显加快。
+3. PP-OCRv6 成功识别一页后模型会缓存，后续启动通常明显加快。`PaddleOCR-VL-1.6` 不会自动下载：需先按 README「OCR 引擎」段的手动下载命令把权重放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，否则识别直接报「模型未下载」。
 4. PP-OCRv6 的 `OCR_MODEL` 只允许 `PP-OCRv6`；`PaddleOCR-VL-1.6` 及其他 OCR 引擎在网页「OCR 引擎」中选择。
 
 ### 1.7 OCR 引擎配置
@@ -99,7 +99,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 - **PP-OCRv6**：默认，本地 PaddleOCR MCP。
 - **自定义 OpenAI 兼容 OCR**：填 Base URL、模型名，Key 可选。
-- **PaddleOCR-VL-1.6**：已接入，与 PP-OCRv6 共用本地 PaddleOCR MCP，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）。首次识别自动下载约 1.9GB 模型到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，已下载后启动更快；CPU 可运行但较慢，NVIDIA GPU 明显更快（`--extra ocr-gpu`）。当前集成未启用方向校正/去扭曲，严重倾斜或倒置的手机照片识别效果可能不如 PP-OCRv6；建议先摆正图片，或该场景继续用 PP-OCRv6。该引擎仅用于 `ocr_llm` / `dual`，`vlm` 模式不受影响。「测试连接」会检查 MCP 环境：模型未缓存时也返回可用，并提示首次识别将下载模型。
+- **PaddleOCR-VL-1.6**：已接入，与 PP-OCRv6 共用本地 PaddleOCR MCP，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）。约 1.9GB 模型需先手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`（命令见 README「OCR 引擎」段）；未缓存时设置页显示「未检测到」，识别直接报错，不会静默下载。下载完成后重新打开设置页即变为可用。CPU 可运行但较慢，NVIDIA GPU 明显更快（`--extra ocr-gpu`）。当前集成未启用方向校正/去扭曲，严重倾斜或倒置的手机照片识别效果可能不如 PP-OCRv6；建议先摆正图片，或该场景继续用 PP-OCRv6。该引擎仅用于 `ocr_llm` / `dual`，`vlm` 模式不受影响。「测试连接」会同时检查 MCP 环境与模型权重：模型未缓存时返回 `ok:false`，并提示先手动下载。
 - **Qwen3-VL / DeepSeek-OCR**：需先安装 Ollama，并执行 `ollama pull qwen3-vl:8b` 或 `ollama pull deepseek-ocr:3b`。
 
 配置保存到本机 `data/ocr_settings.json`，切换后无需重启；密钥不回显。选择云端/自定义视觉 OCR 时，图片会发送到对应服务。

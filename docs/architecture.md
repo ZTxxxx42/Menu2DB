@@ -213,7 +213,7 @@ erDiagram
 
 **决策**：PP-OCRv6 为默认本地引擎；网页「OCR 引擎」可切换 PaddleOCR-VL-1.6 与自定义 OpenAI 兼容 OCR，也提供 Qwen3-VL、DeepSeek-OCR 选项与安装提示。PaddleOCR-VL-1.6 与 PP-OCRv6 共用同一个本地 PaddleOCR MCP 服务，按模型名选择 `paddleocr_vl` 工具。配置存本机 `data/ocr_settings.json`。
 
-**运行时规则**：PP-OCRv6 使用 PaddleOCR MCP；PaddleOCR-VL-1.6 走同一 MCP 的 `paddleocr_vl` 工具，返回 Markdown 文本行（无 bbox/置信度），首次使用自动从官方源下载约 1.9GB 模型到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；OpenAI 兼容引擎发送图片到 `/chat/completions`，把返回文本按行转为 `OcrLine`，无 bbox/置信度。PP-OCRv6 方向校正后的 bbox 保留给大模型配对菜名与价格；入库前清空行 bbox，避免校对页按旋转坐标高亮。保存设置后重置常驻 Provider，下次识别生效。
+**运行时规则**：PP-OCRv6 使用 PaddleOCR MCP；PaddleOCR-VL-1.6 走同一 MCP 的 `paddleocr_vl` 工具，返回 Markdown 文本行（无 bbox/置信度）；其约 1.9GB 模型需用户先手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`（`model.safetensors` 缺失时引擎 `available=false`，识别直接报错，不做静默下载），PP-OCRv6 仍由 Paddle 首次使用时自动下载；OpenAI 兼容引擎发送图片到 `/chat/completions`，把返回文本按行转为 `OcrLine`，无 bbox/置信度。PP-OCRv6 方向校正后的 bbox 保留给大模型配对菜名与价格；入库前清空行 bbox，避免校对页按旋转坐标高亮。保存设置后重置常驻 Provider，下次识别生效。
 
 **边界**：PaddleOCR-VL-1.6 已接入，但仅用于 `ocr_llm` / `dual` 的本地文字识别，不影响 `vlm` 模式；当前未启用方向校正/去扭曲（MCP 侧未初始化这些预处理器），严重倾斜或倒置的照片建议先摆正或改用 PP-OCRv6；CPU 可运行但较慢，有 NVIDIA GPU 时使用 `ocr-gpu` extra 明显更快。Qwen3-VL/DeepSeek-OCR 需用户自行安装 Ollama 并下载模型；自定义引擎要求 OpenAI 兼容接口，不直接加载任意 HF 权重。
 

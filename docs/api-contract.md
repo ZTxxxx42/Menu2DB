@@ -38,7 +38,7 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 | POST | `/api/settings/llm/models` | 可选 `{provider, model, base_url?, api_key?}` | `{ok, models:[{id,label,vision}], source, message}`；失败回退内置清单 |
 | GET | `/api/settings/ocr` | — | `{provider,label,model,base_url,api_key_set,available,options:[{id,label,description,available,requires_base_url,requires_key,hint}]}` |
 | PUT | `/api/settings/ocr` | `{provider, base_url?, model?, api_key?}` | 保存并重置 OCR Provider；活动任务 409 `ocr_settings_busy` |
-| POST | `/api/settings/ocr/test` | 同上 | `{ok,message}`（失败也返回 200）；PaddleOCR-VL-1.6 检查 MCP 环境，模型未缓存时仍返回可用并提示首次识别下载模型 |
+| POST | `/api/settings/ocr/test` | 同上 | `{ok,message}`（失败也返回 200）；PaddleOCR-VL-1.6 检查 MCP 环境与模型权重，模型未缓存时返回 `ok:false` 并提示先手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6` |
 | POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
 | GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |
@@ -62,7 +62,7 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 
 - `/api/config` 的 `extraction` 给出模式目录，`llm.presets[].supports_text/supports_vision` 给出模型能力；前端据此启用/禁用模式。
 
-- `/api/settings/ocr` 的选项包括 PP-OCRv6、PaddleOCR-VL-1.6、Qwen3-VL/DeepSeek-OCR（Ollama）与自定义 OpenAI 兼容 OCR。PaddleOCR-VL-1.6 与 PP-OCRv6 共用本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度），首次识别自动下载约 1.9GB 模型到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；它仅用于 `ocr_llm` / `dual` 的文字识别，不影响 `vlm` 模式。图片是否出本机取决于所选引擎；Key 仅存本机且不回显。
+- `/api/settings/ocr` 的选项包括 PP-OCRv6、PaddleOCR-VL-1.6、Qwen3-VL/DeepSeek-OCR（Ollama）与自定义 OpenAI 兼容 OCR。PaddleOCR-VL-1.6 与 PP-OCRv6 共用本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；PaddleOCR-VL-1.6 约 1.9GB 的模型需用户先手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，未缓存时该选项 `available` 为 `false`，识别直接报错而不会自动下载。它仅用于 `ocr_llm` / `dual` 的文字识别，不影响 `vlm` 模式。PP-OCRv6 仍由 Paddle 在首次使用时自动下载模型。图片是否出本机取决于所选引擎；Key 仅存本机且不回显。
 - 结构化模型的可用模型清单优先来自服务商 `/models`，失败或无接口时使用内置清单。
 
 - 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
