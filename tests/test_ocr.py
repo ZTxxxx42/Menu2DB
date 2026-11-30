@@ -61,7 +61,7 @@ def test_normalize_ocr_model_rejects_invalid_values(value):
 def test_parse_markdown_texts_from_paddleocr_vl():
     result = ocr.parse_markdown_texts(
         [
-            '## 餐后主食\n\n| 品名 | 价格 |\n| --- | --- |\n| 扬州蛋炒饭 | 15 |\n<img src="x.jpg"/>',
+            '## 餐后主食\n\n| 品名 | 价格 |\n| --- | --- |\n| 扬州蛋炒饭 | 15 |\n<img src="x.jpg"/><div style="text-align:center;"></div>',
             "Pages: 1",
         ]
     )

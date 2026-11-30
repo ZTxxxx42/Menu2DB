@@ -296,6 +296,7 @@ def parse_markdown_texts(texts: list[str]) -> OcrPageResult:
     source = "\n".join(blocks)
     source = re.sub(r"<img[^>]*>", "", source, flags=re.IGNORECASE)
     source = re.sub(r"<br\s*/?>", "\n", source, flags=re.IGNORECASE)
+    source = re.sub(r"<[^>]+>", "", source)
     lines: list[OcrLine] = []
     for raw_line in source.splitlines():
         line = raw_line.strip()
@@ -627,19 +628,17 @@ class PaddleOcrMcpClient:
                 "output_mode": "detailed",
                 "return_images": False,
             }
-            if tool_name == "paddleocr_vl":
-                # 手机翻拍/扫描件常带旋转与透视，交给文档方向分类与去扭曲处理。
-                arguments["runtime_params"] = {
-                    "use_doc_orientation_classify": True,
-                    "use_doc_unwarping": True,
-                }
-            else:
+            if tool_name != "paddleocr_vl":
                 # PP-OCR 默认不做整页方向校正；横置菜单会把 48 读成 84。
+                # VL 的方向/去扭曲模型未随 MCP 初始化，不能按调用参数临时开启。
                 arguments["runtime_params"] = {
                     "use_doc_orientation_classify": True,
                     "use_doc_unwarping": True,
                     "use_textline_orientation": True,
                 }
+            else:
+                # 价目表内容有限；限制生成长度，避免 CPU 上异常长输出拖慢整批。
+                arguments["runtime_params"] = {"max_new_tokens": 1024}
             try:
                 result = await session.call_tool(
                     tool_name,

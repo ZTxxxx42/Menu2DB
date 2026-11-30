@@ -95,7 +95,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 ### 1.7 OCR 模型切换失败或不生效
 
-网页「模型设置」可选择 `PP-OCRv6`（默认推荐）或 `PaddleOCR-VL-1.6`。后者是视觉文档解析模型，首次使用需要下载较大模型，CPU 推理也明显更慢，请预留时间与磁盘空间；PP-StructureV3 与不带版本号的 `PaddleOCR-VL` 不属于当前可选项。
+网页「模型设置」可选择 `PP-OCRv6`（默认推荐）或 `PaddleOCR-VL-1.6`。后者是视觉文档解析模型，首次使用需要下载约 1.9GB 模型，CPU 推理明显更慢，且依赖图片方向正确；横置照片建议先转正。PP-StructureV3 与不带版本号的 `PaddleOCR-VL` 不属于当前可选项。
 
 按以下现象处理：
 
