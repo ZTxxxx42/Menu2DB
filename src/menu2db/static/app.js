@@ -1910,7 +1910,7 @@
     R.confirmed = Boolean(R.batch && R.batch.status === 'confirmed');
     if (R.confirmed && !wasConfirmed) {
       R.reviewedAll = true;
-      R.reviewedCheckbox.checked = true;
+      R.refs.reviewedCheckbox.checked = true;
     }
     if (R.page && R.currentPageId) {
       const fresh = R.pages.find((page) => page.id === R.currentPageId);
@@ -3542,7 +3542,7 @@
           R.confirmed = true;
           R.batch = Object.assign({}, R.batch, response && response.batch, { status: 'confirmed' });
           R.reviewedAll = true;
-          R.reviewedCheckbox.checked = true;
+          R.refs.reviewedCheckbox.checked = true;
           stopPolling();
           R.saveStates.clear();
           R.saveQueues.clear();
