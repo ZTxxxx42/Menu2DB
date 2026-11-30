@@ -69,8 +69,8 @@ cp .env.example .env
 #     中文用户名路径会让 Paddle 推理引擎报错
 #   - OCR_DISABLE_MKLDNN=true（规避 PaddlePaddle 3.3.x + oneDNN 的 CPU 算子 bug）
 
-# 3. 启动
-uv run menu2db
+# 3. 启动（必须带 --extra ocr，否则 uv 会按基础依赖同步并移除 OCR 包）
+uv run --extra ocr menu2db
 # 打开 http://127.0.0.1:8000
 ```
 

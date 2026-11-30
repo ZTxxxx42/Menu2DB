@@ -38,7 +38,24 @@ uv run python -c "import paddleocr_mcp, mcp; print('ocr ok')"
 - 程序会缓存「OCR 解释器是否含 `paddleocr_mcp`」的检查结果；安装依赖后需重启服务。
 - `OCR_MODE=fake` 只用于演示和测试（`FakeOcrProvider` 返回夹具），不会执行真实 OCR。
 
-### 1.3 `OCR_CACHE_HOME` 不是 ASCII 路径
+### 1.3 页面提示「本地 OCR 未就绪」，但之前安装过
+
+**原因**：`paddleocr-mcp` 是可选依赖。启动时如果只运行 `uv run menu2db`，uv 会按基础依赖同步环境，可能把 OCR 相关包移除；`OCR_PYTHON` 留空时，服务检查的正是这个主环境。
+
+**处理**：
+
+```bash
+uv sync --extra ocr
+uv run --extra ocr menu2db
+```
+
+启动命令也要带 `--extra ocr`，不要只在安装时带。重启后刷新页面，`/api/config` 中 `ocr.available` 应为 `true`。可用下面的命令确认主环境：
+
+```bash
+uv run --extra ocr python -c "import paddleocr_mcp; print('ocr ok')"
+```
+
+### 1.4 `OCR_CACHE_HOME` 不是 ASCII 路径
 
 **现象**：Paddle 推理引擎初始化失败，或 OCR 子进程启动后立即退出。`C:\Users\<中文用户名>\...` 这类路径最容易触发。
 
@@ -53,7 +70,7 @@ OCR_CACHE_HOME=C:/pdx_models
 - 目录不存在时会尝试创建；创建失败只记录 warning，后续子进程仍可能失败，因此要确保路径可写。
 - 首次运行会把所选模型（示例配置为 PP-OCRv6）下载到该目录，后续启动复用缓存。
 
-### 1.4 `OCR_DISABLE_MKLDNN`
+### 1.5 `OCR_DISABLE_MKLDNN`
 
 PaddlePaddle 3.3.x 与 oneDNN 在部分 CPU 上存在算子问题。`OCR_DISABLE_MKLDNN=true`（默认）时，服务向 OCR 子进程设置：
 
@@ -63,7 +80,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 如果 OCR 子进程出现与 oneDNN / CPU 算子相关的崩溃或异常，保持该值为 `true`。只有确认当前 CPU 与 PaddlePaddle 版本组合稳定时，才考虑改为 `false`。修改后需重启服务。
 
-### 1.5 首次模型下载慢或启动超时
+### 1.6 首次模型下载慢或启动超时
 
 **现象**：第一次识别很慢，页面报「OCR 服务启动超时（300 秒）」；之后恢复正常。
 
@@ -76,7 +93,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 3. 成功识别一页后模型会缓存，后续启动通常明显加快。
 4. `OCR_MODEL` 应使用 `PP-OCRv6` 或 `PP-OCRv5`；其他值不保证可用，可能让子进程启动失败。
 
-### 1.6 MCP 子进程启动失败
+### 1.7 MCP 子进程启动失败
 
 先看返回位置和错误码：
 
