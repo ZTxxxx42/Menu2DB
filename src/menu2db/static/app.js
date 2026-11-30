@@ -38,6 +38,7 @@
     price_unparsed: '价格无法解析',
     invalid_range: '区间异常',
     negative_price: '负价',
+    not_a_price: '不是有效价格',
     low_confidence: '置信度低',
     model_price_mismatch: '模型不一致',
     price_conflict: '价格冲突',
@@ -47,6 +48,7 @@
     merged_cell: '合并单元格',
     shared_price: '共享价格',
     unreadable: '不可读',
+    blurry_region: '局部模糊',
     category_missing: '缺分类',
     unit_inferred: '单位推断',
     category_merged: '分类合并',
@@ -61,6 +63,7 @@
     price_unparsed: 'error',
     invalid_range: 'error',
     negative_price: 'error',
+    not_a_price: 'error',
     low_confidence: 'warn',
     model_price_mismatch: 'warn',
     price_conflict: 'warn',
@@ -70,6 +73,7 @@
     merged_cell: 'warn',
     shared_price: 'warn',
     unreadable: 'warn',
+    blurry_region: 'warn',
     category_missing: 'warn',
     unit_inferred: 'info',
     category_merged: 'info',
@@ -245,7 +249,7 @@
   }
 
   function warningLabel(warning) {
-    return WARNING_LABELS[warning.code] || warning.code || '警告';
+    return WARNING_LABELS[warning.code] || '警告';
   }
 
   function warningRank(level) {
@@ -2819,7 +2823,7 @@
     for (const warning of warnings.slice(0, 2)) {
       const level = warningLevel(warning);
       const chip = make('span', `warn-chip lvl-${level}`, warningLabel(warning));
-      const message = warning.message || `${warningLabel(warning)}（${warning.code || 'warning'}）`;
+      const message = warning.message || warningLabel(warning);
       chip.dataset.tip = message;
       chip.setAttribute('aria-label', message);
       wrap.append(chip);
