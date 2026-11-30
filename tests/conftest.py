@@ -21,6 +21,7 @@ _TMP_ROOT = Path(tempfile.mkdtemp(prefix="menu2db-tests-"))
 _DATA_DIR = _TMP_ROOT / "data"
 _DB_FILE = _TMP_ROOT / "menu2db-test.db"
 _SETTINGS_FILE = _DATA_DIR / "llm_settings.json"
+_OCR_SETTINGS_FILE = _DATA_DIR / "ocr_settings.json"
 
 os.environ.update(
     {
@@ -291,10 +292,12 @@ def isolated_state():
     reset_ocr_provider()
     clear_jobs()
     _SETTINGS_FILE.unlink(missing_ok=True)
+    _OCR_SETTINGS_FILE.unlink(missing_ok=True)
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     yield
     _SETTINGS_FILE.unlink(missing_ok=True)
+    _OCR_SETTINGS_FILE.unlink(missing_ok=True)
     reset_ocr_provider()
     clear_jobs()
 

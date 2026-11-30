@@ -209,13 +209,13 @@ erDiagram
 
 **边界**：不引入厂商 SDK；自定义 provider 需要用户自行保证 Base URL 与模型真实支持的能力；密钥只存本地，API 仅返回脱敏状态。
 
-### 5.5 本地 OCR 固定 PP-OCRv6
+### 5.5 可配置 OCR 引擎
 
-**决策**：本地 OCR 固定 `PP-OCRv6`，不再在网页提供 OCR 模型选项；「模型设置」只配置结构化模型。`/api/config` 仍通过 `ocr.model` 返回有效值。
+**决策**：PP-OCRv6 为默认本地引擎；网页「OCR 引擎」可切换自定义 OpenAI 兼容 OCR，并保留 PaddleOCR-VL、Qwen3-VL、DeepSeek-OCR 选项与安装提示。配置存本机 `data/ocr_settings.json`。
 
-**运行时规则**：启用文档方向分类、去扭曲与文本行方向分类。方向校正后的 bbox 保留给大模型配对菜名与价格，并交换页面宽高；入库前清空行 bbox，避免校对页按旋转坐标高亮。
+**运行时规则**：PP-OCRv6 使用 PaddleOCR MCP；OpenAI 兼容引擎发送图片到 `/chat/completions`，把返回文本按行转为 `OcrLine`，无 bbox/置信度。方向校正后的 bbox 保留给大模型配对菜名与价格；入库前清空行 bbox，避免校对页按旋转坐标高亮。保存设置后重置常驻 Provider，下次识别生效。
 
-**边界**：模型值必须通过白名单规范化，不能直接把任意字符串交给 OCR 子进程。PP-StructureV3、PaddleOCR-VL 等其他模型尚未开放。
+**边界**：PaddleOCR-VL 当前仅保留选项，尚未接入适配器；Qwen3-VL/DeepSeek-OCR 需用户自行安装 Ollama 并下载模型；自定义引擎要求 OpenAI 兼容接口，不直接加载任意 HF 权重。
 
 ### 5.6 SQLAlchemy 通用模型与交付包
 

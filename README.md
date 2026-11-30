@@ -15,10 +15,24 @@
 | `vlm` | 图片直接交给视觉模型 | 复杂版式、合并单元格、图文混排、手写 | 是 |
 | `dual` | 两路都跑，逐行比对名称与价格，冲突标警告 | 高价值价目表，成本约 2 倍 | 是（仅 VLM 那路） |
 
-- 本地 OCR 使用 PaddlePaddle 官方 MCP 服务器（`paddleocr-mcp`），当前固定使用 `PP-OCRv6`，输出文本、置信度与坐标。
+- `ocr_llm` 默认使用本地 PaddleOCR MCP（`PP-OCRv6`）；也可在「OCR 引擎」中切换自定义 OpenAI 兼容 OCR。
 - `PP-OCRv6` 识别前自动做文档方向分类与去扭曲，手机横拍、倒置的价目表也能处理。
 - `vlm` / `dual` 需要当前结构化模型支持图片输入（如 `deepseek-flash`、Qwen-VL、GLM-4V、GPT、Claude 等），界面会标注能力并禁用不支持的选项。
 - 支持「仅重新结构化」：换模型时复用已存 OCR 结果，不重新识别图片。
+
+### OCR 引擎
+
+页头「OCR 引擎」可独立设置，不放进结构化模型设置：
+
+| 引擎 | 状态 | 说明 |
+|---|---|---|
+| PP-OCRv6 | 可用 | 本地 PaddleOCR MCP，默认，速度快 |
+| 自定义 OpenAI 兼容 OCR | 可用 | 填 Base URL、模型名、可选 Key，可接 Ollama/vLLM 等 |
+| PaddleOCR-VL-1.6 | 暂未适配 | 需约 1.9GB 模型，保留选项与提示 |
+| Qwen3-VL（Ollama） | 需本机 Ollama | `ollama pull qwen3-vl:8b` |
+| DeepSeek-OCR（Ollama） | 需本机 Ollama | `ollama pull deepseek-ocr:3b` |
+
+配置保存在本机 `data/ocr_settings.json`，Key 不回显。`ocr_llm` / `dual` 都使用所选引擎。
 
 ## 工作流程
 
@@ -34,13 +48,14 @@
 可在网页「模型设置」中选择并保存，不绑定 DeepSeek：
 
 - 预设：DeepSeek、通义千问（DashScope）、智谱 GLM、Moonshot、OpenAI、Ollama（本地）、Anthropic、自定义
+- 打开模型设置或切换服务商时自动调用服务商 `/models` 拉取当前模型；无接口/失败时回退内置清单
 - 模型名可手输任意值；base_url 可改（自定义/自建网关）
 - 每个 provider 的 API Key 仅保存在本地 `data/llm_settings.json`，不会回显、不会进入仓库
 - 支持「测试连接」；`custom` 可接任意 OpenAI 兼容网关
 
 `.env` 中的 `LLM_*` 是默认值；网页设置优先。
 
-本地 OCR 固定使用 `PP-OCRv6`，页面顶部显示其状态；「模型设置」只配置结构化模型，不再显示 OCR 模型选项。
+「模型设置」只配置结构化模型；本地 OCR 引擎在独立的「OCR 引擎」弹窗中设置。
 
 ## 数据库与交付包
 

@@ -91,13 +91,20 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 1. 确认 `OCR_CACHE_HOME` 可写、磁盘空间充足、网络可访问模型下载源。
 2. 临时提高超时（允许范围 10–1800 秒），例如 `OCR_TIMEOUT_SECONDS=900`，重启后重试。
 3. 成功识别一页后模型会缓存，后续启动通常明显加快。
-4. 当前仅支持 `PP-OCRv6`；其他值会回退或返回配置错误。
+4. PP-OCRv6 的 `OCR_MODEL` 只允许 `PP-OCRv6`；其他 OCR 引擎在网页「OCR 引擎」中选择。
 
-### 1.7 OCR 模型配置
+### 1.7 OCR 引擎配置
 
-当前仅使用 `PP-OCRv6`，不再提供其他 OCR 模型选项。网页「模型设置」只显示当前模型；`.env` 的 `OCR_MODEL` 用于默认值。
+网页「OCR 引擎」可独立选择：
 
-有 NVIDIA 显卡时可使用 GPU 版：
+- **PP-OCRv6**：默认，本地 PaddleOCR MCP。
+- **自定义 OpenAI 兼容 OCR**：填 Base URL、模型名，Key 可选。
+- **PaddleOCR-VL-1.6**：暂未适配，需约 1.9GB 模型。
+- **Qwen3-VL / DeepSeek-OCR**：需先安装 Ollama，并执行 `ollama pull qwen3-vl:8b` 或 `ollama pull deepseek-ocr:3b`。
+
+配置保存到本机 `data/ocr_settings.json`，切换后无需重启；密钥不回显。选择云端/自定义视觉 OCR 时，图片会发送到对应服务。
+
+有 NVIDIA 显卡时 PP-OCRv6 可使用 GPU 版：
 
 ```powershell
 uv sync --extra ocr-gpu

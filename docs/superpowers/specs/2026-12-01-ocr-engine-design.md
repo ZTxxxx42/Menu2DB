@@ -1,0 +1,28 @@
+# OCR 引擎选项与自定义 OpenAI 兼容 OCR
+
+## 目标
+
+在 `ocr_llm` 与 `dual` 模式下允许用户选择本地 OCR 引擎，不再固定 PP-OCRv6；同时明确云端/本地隐私边界。
+
+## 选项
+
+- `paddle_ppocr`：PP-OCRv6，本地 MCP，默认。
+- `custom_openai`：用户提供 OpenAI 兼容 Base URL、模型名与可选 Key，应用发送图片并解析文本行。
+- `paddle_vl`：PaddleOCR-VL-1.6，保留选项与 1.9GB 下载提示，当前版本暂未接入适配器。
+- `qwen3_vl`：Qwen3-VL（Ollama，默认 `qwen3-vl:8b`），复用 OpenAI 兼容适配器；需先安装 Ollama。
+- `deepseek_ocr`：DeepSeek-OCR（Ollama，默认 `deepseek-ocr:3b`），复用 OpenAI 兼容适配器；需先安装 Ollama。
+
+Qwen3.5-OCR 官方只有云 API，放在结构化模型设置的通义模型下拉中，不放在本地 OCR 选项。
+
+## 行为
+
+- OCR 设置独立于结构化模型设置，避免选择视觉直读时出现无关 OCR 字段。
+- 设置保存在 `data/ocr_settings.json`，Key 不回显；切换时重置常驻 OCR Provider。
+- 自定义/本地 VLM 适配器返回 `OcrPageResult`（文本行，无 bbox），后续结构化与双读流程不变。
+- 测试连接仅检查端点/模型可用，不发送用户菜单图片。
+- 不实现任意 HF 下载地址自动加载；自定义以 OpenAI 兼容服务为边界。
+
+## 非目标
+
+- 不在本项目内安装 Ollama 或下载模型。
+- 不保证每个 HF OCR 模型都能直接运行；需要用户将其包装为 OpenAI 兼容服务。

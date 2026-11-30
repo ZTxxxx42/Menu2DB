@@ -32,9 +32,13 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
 | GET | `/api/health` | — | `{status:"ok", db:"ok"}` |
-| GET | `/api/config` | — | `{llm:{current:{provider,model,base_url,protocol,configured},presets:[{id,label,protocol,base_url,models,requires_key,configured}]}, vlm:current, ocr:{mode,model,models:[{id,label,description}],available}, limits:{...}}`（绝不返回 key） |
-| PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?, ocr_model?}`（api_key 空=保留原值；ocr_model 省略=保留当前 OCR 模型） | `{llm:{current,presets}, ocr:{model,models,...}}`，脱敏 |
+| GET | `/api/config` | — | `{llm:{current:{provider,model,base_url,protocol,configured},presets:[{id,label,protocol,base_url,models,requires_key,configured}]}, vlm:current, ocr:{mode,provider,label,model,models,available}, limits:{...}}`（绝不返回 key） |
+| PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?, ocr_model?}`（api_key 空=保留原值；ocr_model 省略=保留当前 OCR 模型） | `{llm:{current,presets}, ocr:{...}}`，脱敏 |
 | POST | `/api/settings/llm/test` | 可选 `{provider, model, base_url?, api_key?}`（不传则测已保存配置） | `{ok, message}`（失败也返回 200） |
+| POST | `/api/settings/llm/models` | 可选 `{provider, model, base_url?, api_key?}` | `{ok, models:[{id,label,vision}], source, message}`；失败回退内置清单 |
+| GET | `/api/settings/ocr` | — | `{provider,label,model,base_url,api_key_set,available,options:[{id,label,description,available,requires_base_url,requires_key,hint}]}` |
+| PUT | `/api/settings/ocr` | `{provider, base_url?, model?, api_key?}` | 保存并重置 OCR Provider；活动任务 409 `ocr_settings_busy` |
+| POST | `/api/settings/ocr/test` | 同上 | `{ok,message}`（失败也返回 200） |
 | POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
 | GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |
@@ -58,9 +62,8 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 
 - `/api/config` 的 `extraction` 给出模式目录，`llm.presets[].supports_text/supports_vision` 给出模型能力；前端据此启用/禁用模式。
 
-- `ocr.model` 是当前有效模型，依次采用本机设置文件、`.env` 的 `OCR_MODEL`、默认值 `PP-OCRv6`。`ocr.models` 是前端目录，当前只有 `PP-OCRv6`；其他模型值均返回 400 `invalid_ocr_model`。
-
-- `PUT /api/settings/llm` 仍接受可选的 `ocr_model`，但当前只允许 `PP-OCRv6`；不传表示保留当前值。
+- `/api/settings/ocr` 的选项包括 PP-OCRv6、PaddleOCR-VL（暂未适配）、Qwen3-VL/DeepSeek-OCR（Ollama）与自定义 OpenAI 兼容 OCR。图片是否出本机取决于所选引擎；Key 仅存本机且不回显。
+- 结构化模型的可用模型清单优先来自服务商 `/models`，失败或无接口时使用内置清单。
 
 - 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
 - 交付包中的 SQL 由服务端按数据库方言确定性生成，不调用大模型；`.db` 为该批次的 SQLite 快照，SQL 脚本可用于空库建表导入。
