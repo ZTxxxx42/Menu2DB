@@ -470,6 +470,14 @@ def ocr_available(settings: Settings | None = None) -> bool:
     return python is not None and _ocr_python_has_module(python)
 
 
+def _nvidia_dll_dirs() -> list[str]:
+    """Windows GPU 版 Paddle 需要把 nvidia-* 包的 bin 目录加入 PATH。"""
+    root = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+    if not root.is_dir():
+        return []
+    return [str(path / "bin") for path in root.iterdir() if (path / "bin").is_dir()]
+
+
 def get_ocr_provider(settings: Settings | None = None) -> OcrProvider:
     settings = settings or get_settings()
     if settings.ocr_mode == "fake":
@@ -550,6 +558,9 @@ class PaddleOcrMcpClient:
         except OSError:
             logger.warning("无法创建 OCR 缓存目录：%s", cache_home, exc_info=True)
         env = dict(os.environ)
+        nvidia_dirs = _nvidia_dll_dirs()
+        if nvidia_dirs:
+            env["PATH"] = os.pathsep.join([*nvidia_dirs, env.get("PATH", "")])
         env["PADDLE_PDX_CACHE_HOME"] = str(cache_home)
         if self.settings.ocr_disable_mkldnn:
             env["PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT"] = "0"
