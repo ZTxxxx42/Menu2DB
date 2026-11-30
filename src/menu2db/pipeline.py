@@ -17,7 +17,7 @@ from typing import Any
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from . import llm, normalize, ocr
+from . import llm, normalize, ocr, ocr_settings
 from .config import Settings, get_settings
 from .db import SessionLocal
 from .models import Batch, Category, DraftItem, Item, Page, now
@@ -374,6 +374,13 @@ def _start_extraction(
             and actual_mode in (MODE_OCR_LLM, MODE_DUAL)
             and not ocr.ocr_available(settings)
         ):
+            provider = ocr_settings.get_effective_ocr(settings).provider
+            if provider == "paddle_vl":
+                raise OcrUnavailable(
+                    "PaddleOCR-VL-1.6 模型未下载：请先下载到 "
+                    f"{ocr.paddle_vl_cache_dir(settings)}（约 1.9GB），"
+                    "或在「OCR 引擎」设置中切换到 PP-OCRv6"
+                )
             raise OcrUnavailable(
                 "本地 OCR 环境不可用，请检查 OCR_MODE / OCR_PYTHON 配置与 PaddleOCR MCP 安装"
             )

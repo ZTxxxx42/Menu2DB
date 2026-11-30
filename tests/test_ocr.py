@@ -189,6 +189,25 @@ def test_ocr_available_fake():
     assert ocr_available(settings) is True
 
 
+def test_ocr_available_vl_requires_cached_model(tmp_path, monkeypatch):
+    from menu2db import ocr_settings
+
+    settings = Settings(
+        data_dir=tmp_path,
+        ocr_mode="mcp",
+        ocr_cache_home=str(tmp_path / "models"),
+    )
+    ocr_settings.save_ocr_settings(provider="paddle_vl", settings=settings)
+    monkeypatch.setattr(ocr, "paddle_ocr_available", lambda _settings=None: True)
+
+    assert ocr_available(settings) is False
+
+    model_dir = ocr.paddle_vl_cache_dir(settings)
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.safetensors").write_bytes(b"x")
+    assert ocr_available(settings) is True
+
+
 def test_mcp_tool_for_model_selects_vl():
     assert ocr._mcp_tool_for_model("PaddleOCR-VL-1.6") == "paddleocr_vl"
     assert ocr._mcp_tool_for_model("PP-OCRv6") == "ocr"

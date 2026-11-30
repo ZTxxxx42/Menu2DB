@@ -676,9 +676,9 @@ def paddle_vl_cache_dir(settings: Settings | None = None) -> Path:
 
 
 def paddle_vl_model_cached(settings: Settings | None = None) -> bool:
-    """VL 权重是否已缓存，仅供 UI/hint 展示。
+    """VL 权重是否已缓存。
 
-    未缓存不代表不可用：首次识别会从官方源下载约 1.9GB 模型。
+    未缓存即不可用：识别前会检查，缺少模型时直接报错，不会自动下载。
     """
     return (paddle_vl_cache_dir(settings) / "model.safetensors").is_file()
 
@@ -689,8 +689,10 @@ def ocr_available(settings: Settings | None = None) -> bool:
     from .ocr_settings import get_effective_ocr
 
     effective = get_effective_ocr(settings)
-    if effective.provider in ("paddle_ppocr", "paddle_vl"):
+    if effective.provider == "paddle_ppocr":
         return paddle_ocr_available(settings)
+    if effective.provider == "paddle_vl":
+        return paddle_ocr_available(settings) and paddle_vl_model_cached(settings)
     return effective.configured
 
 
