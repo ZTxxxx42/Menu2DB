@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from menu2db import llm, ocr, pipeline
+from menu2db import llm
 from menu2db.api import create_app
 from menu2db.config import Settings
 from menu2db.db import SessionLocal
@@ -396,10 +396,7 @@ def test_config_exposes_ocr_model_catalog(client):
     response = client.get("/api/config")
     assert response.status_code == 200
     config = response.json()["ocr"]
-    assert [option["id"] for option in config["models"]] == [
-        "PP-OCRv6",
-        "PaddleOCR-VL-1.6",
-    ]
+    assert [option["id"] for option in config["models"]] == ["PP-OCRv6"]
     assert config["model"] in {option["id"] for option in config["models"]}
     assert all(option["label"] and option["description"] for option in config["models"])
 
@@ -408,7 +405,7 @@ def test_legacy_settings_without_ocr_model_falls_back_to_env(tmp_path):
     settings = Settings(
         data_dir=tmp_path,
         ocr_mode="fake",
-        ocr_model="PaddleOCR-VL-1.6",
+        ocr_model="PP-OCRv6",
         llm_provider="fake",
     )
     llm.settings_path(settings).write_text(
@@ -425,13 +422,21 @@ def test_legacy_settings_without_ocr_model_falls_back_to_env(tmp_path):
     with TestClient(create_app(settings)) as legacy_client:
         response = legacy_client.get("/api/config")
     assert response.status_code == 200
-    assert response.json()["ocr"]["model"] == "PaddleOCR-VL-1.6"
+    assert response.json()["ocr"]["model"] == "PP-OCRv6"
     assert "sk-legacy-secret" not in response.text
 
 
 @pytest.mark.parametrize(
     "ocr_model",
-    ["", "PP-OCRv4", "PP-OCRv5", "PP-OCRv5-latin", "PaddleOCR-VL", "PP-StructureV3"],
+    [
+        "",
+        "PP-OCRv4",
+        "PP-OCRv5",
+        "PP-OCRv5-latin",
+        "PaddleOCR-VL-1.6",
+        "PaddleOCR-VL",
+        "PP-StructureV3",
+    ],
 )
 def test_update_ocr_model_rejects_invalid_values(client, data_dir, ocr_model):
     before = client.get("/api/config").json()["ocr"]
@@ -452,77 +457,6 @@ def test_update_ocr_model_too_long_is_schema_error(client):
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
-
-
-def test_update_ocr_model_conflict_only_when_active_job_changes_value(client):
-    current = client.get("/api/config").json()["ocr"]["model"]
-    changed = next(
-        model for model in ("PP-OCRv6", "PaddleOCR-VL-1.6") if model != current
-    )
-    pipeline.registry.start(999999, [1])
-
-    same = client.put(
-        "/api/settings/llm",
-        json={"provider": "openai", "model": "gpt-5", "ocr_model": current},
-    )
-    assert same.status_code == 200
-
-    response = client.put(
-        "/api/settings/llm",
-        json={"provider": "openai", "model": "gpt-5", "ocr_model": changed},
-    )
-    assert response.status_code == 409
-    assert response.json()["error"]["code"] == "ocr_switch_running"
-    assert client.get("/api/config").json()["ocr"]["model"] == current
-
-
-def test_update_ocr_model_closes_old_provider_and_recreates_lazily(client, monkeypatch):
-    class FakeProvider:
-        def __init__(self, settings):
-            self.model = settings.ocr_model
-            self.close_calls = 0
-
-        def close(self):
-            self.close_calls += 1
-
-    created = []
-
-    def factory(settings):
-        provider = FakeProvider(settings)
-        created.append(provider)
-        return provider
-
-    monkeypatch.setattr(ocr, "get_ocr_provider", factory)
-    current = client.get("/api/config").json()["ocr"]["model"]
-    changed = next(
-        model for model in ("PP-OCRv6", "PaddleOCR-VL-1.6") if model != current
-    )
-    old_provider = FakeProvider(client.app.state.settings)
-    monkeypatch.setattr(pipeline, "_ocr_provider", old_provider)
-
-    same = client.put(
-        "/api/settings/llm",
-        json={"provider": "openai", "model": "gpt-5", "ocr_model": current},
-    )
-    assert same.status_code == 200
-    assert pipeline._ocr_provider is old_provider
-    assert old_provider.close_calls == 0
-    assert created == []
-
-    response = client.put(
-        "/api/settings/llm",
-        json={"provider": "openai", "model": "gpt-5", "ocr_model": changed},
-    )
-    assert response.status_code == 200
-    assert old_provider.close_calls == 1
-    assert pipeline._ocr_provider is None
-    assert created == []
-
-    new_provider = pipeline._get_ocr_provider(client.app.state.settings)
-    assert new_provider is not old_provider
-    assert new_provider.model == changed
-    assert created == [new_provider]
-    assert client.get("/api/config").json()["ocr"]["model"] == changed
 
 
 def test_health_errors_and_image_etag(client, make_batch, standard_extraction, ocr_fixture):

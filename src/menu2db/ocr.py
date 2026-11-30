@@ -15,7 +15,6 @@ import json
 import logging
 import math
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -40,17 +39,8 @@ OCR_MODEL_OPTIONS = (
         "label": "PP-OCRv6",
         "description": "通用 OCR，速度快，适合清晰价目表（默认）",
     },
-    {
-        "id": "PaddleOCR-VL-1.6",
-        "label": "PaddleOCR-VL-1.6",
-        "description": "视觉文档解析，复杂版式与表格更强；首次下载较大，CPU 较慢",
-    },
 )
 _OCR_MODEL_IDS = {option["id"] for option in OCR_MODEL_OPTIONS}
-_OCR_MODEL_TOOLS = {
-    "PP-OCRv6": "ocr",
-    "PaddleOCR-VL-1.6": "paddleocr_vl",
-}
 
 
 def normalize_ocr_model(value: object) -> str:
@@ -59,10 +49,6 @@ def normalize_ocr_model(value: object) -> str:
     if model not in _OCR_MODEL_IDS:
         raise ValueError("不支持的 OCR 模型")
     return model
-
-
-def ocr_tool_name(model: object) -> str:
-    return _OCR_MODEL_TOOLS[normalize_ocr_model(model)]
 
 
 class OcrError(Exception):
@@ -279,41 +265,6 @@ def _merge_ocr_results(pages: list[OcrPageResult]) -> OcrPageResult:
         height=next((page.height for page in pages if page.height), None),
         text=chr(10).join(page.text for page in pages if page.text),
         raw={"text_lines": [line.to_dict() for line in lines]},
-    )
-
-
-def parse_markdown_texts(texts: list[str]) -> OcrPageResult:
-    """解析 PaddleOCR-VL 的 Markdown 输出为文本行。"""
-    if not texts:
-        raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
-    blocks = [
-        text.strip()
-        for text in texts
-        if text.strip() and not re.fullmatch(r"Pages:\s*\d+", text.strip())
-    ]
-    if not blocks:
-        raise OcrError("ocr_failed", "OCR 服务未返回文档内容")
-    source = "\n".join(blocks)
-    source = re.sub(r"<img[^>]*>", "", source, flags=re.IGNORECASE)
-    source = re.sub(r"<br\s*/?>", "\n", source, flags=re.IGNORECASE)
-    source = re.sub(r"<[^>]+>", "", source)
-    lines: list[OcrLine] = []
-    for raw_line in source.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if re.fullmatch(r"[\s|:\-]+", line):
-            continue
-        line = re.sub(r"^#+\s*", "", line).replace("**", "")
-        if line:
-            lines.append(OcrLine(text=line))
-    if not lines:
-        raise OcrError("ocr_failed", "OCR 服务未返回可用文本行")
-    text = "\n".join(line.text for line in lines)
-    return OcrPageResult(
-        lines=tuple(lines),
-        text=text,
-        raw={"format": "markdown", "text": text, "text_lines": [line.to_dict() for line in lines]},
     )
 
 
@@ -630,29 +581,19 @@ class PaddleOcrMcpClient:
             session = self._session
             if session is None:
                 raise OcrError("ocr_unavailable", "OCR 会话不可用")
-            try:
-                tool_name = ocr_tool_name(self.settings.ocr_model)
-            except ValueError as exc:
-                raise OcrError("ocr_unavailable", str(exc)) from exc
             arguments = {
                 "input_data": image_data_url,
                 "output_mode": "detailed",
                 "return_images": False,
-            }
-            if tool_name != "paddleocr_vl":
-                # PP-OCR 默认不做整页方向校正；横置菜单会把 48 读成 84。
-                # VL 的方向/去扭曲模型未随 MCP 初始化，不能按调用参数临时开启。
-                arguments["runtime_params"] = {
+                "runtime_params": {
                     "use_doc_orientation_classify": True,
                     "use_doc_unwarping": True,
                     "use_textline_orientation": True,
-                }
-            else:
-                # 价目表内容有限；限制生成长度，避免 CPU 上异常长输出拖慢整批。
-                arguments["runtime_params"] = {"max_new_tokens": 1024}
+                },
+            }
             try:
                 result = await session.call_tool(
-                    tool_name,
+                    "ocr",
                     arguments,
                     read_timeout_seconds=self.timeout,
                 )
@@ -671,8 +612,6 @@ class PaddleOcrMcpClient:
                 raise OcrError("ocr_failed", f"OCR 服务返回错误：{detail}")
             if not texts:
                 raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
-            if tool_name == "paddleocr_vl":
-                return parse_markdown_texts(texts)
             return parse_ocr_texts(texts)
 
     def _reset_now(self) -> None:

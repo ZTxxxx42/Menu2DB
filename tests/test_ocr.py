@@ -22,17 +22,15 @@ from menu2db.ocr import (
 
 def test_ocr_model_catalog():
     options = list(ocr.OCR_MODEL_OPTIONS)
-    assert [option["id"] for option in options] == ["PP-OCRv6", "PaddleOCR-VL-1.6"]
+    assert [option["id"] for option in options] == ["PP-OCRv6"]
     assert all(option["label"] and option["description"] for option in options)
-    assert ocr.ocr_tool_name("PP-OCRv6") == "ocr"
-    assert ocr.ocr_tool_name("PaddleOCR-VL-1.6") == "paddleocr_vl"
 
 
 @pytest.mark.parametrize(
     "value,expected",
     [
         ("PP-OCRv6", "PP-OCRv6"),
-        (" PaddleOCR-VL-1.6 ", "PaddleOCR-VL-1.6"),
+        (" PP-OCRv6 ", "PP-OCRv6"),
     ],
 )
 def test_normalize_ocr_model_accepts_whitelist(value, expected):
@@ -48,6 +46,7 @@ def test_normalize_ocr_model_accepts_whitelist(value, expected):
         "PP-OCRv4",
         "PP-OCRv5",
         "PP-OCRv5-latin",
+        "PaddleOCR-VL-1.6",
         "PaddleOCR-VL",
         "PP-StructureV3",
         42,
@@ -56,21 +55,6 @@ def test_normalize_ocr_model_accepts_whitelist(value, expected):
 def test_normalize_ocr_model_rejects_invalid_values(value):
     with pytest.raises(ValueError):
         ocr.normalize_ocr_model(value)
-
-
-def test_parse_markdown_texts_from_paddleocr_vl():
-    result = ocr.parse_markdown_texts(
-        [
-            '## 餐后主食\n\n| 品名 | 价格 |\n| --- | --- |\n| 扬州蛋炒饭 | 15 |\n<img src="x.jpg"/><div style="text-align:center;"></div>',
-            "Pages: 1",
-        ]
-    )
-    assert [line.text for line in result.lines] == [
-        "餐后主食",
-        "| 品名 | 价格 |",
-        "| 扬州蛋炒饭 | 15 |",
-    ]
-    assert result.raw["format"] == "markdown"
 
 
 def test_drop_out_of_bounds_bboxes_after_rotation():

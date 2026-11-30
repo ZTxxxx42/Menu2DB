@@ -91,24 +91,20 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 1. 确认 `OCR_CACHE_HOME` 可写、磁盘空间充足、网络可访问模型下载源。
 2. 临时提高超时（允许范围 10–1800 秒），例如 `OCR_TIMEOUT_SECONDS=900`，重启后重试。
 3. 成功识别一页后模型会缓存，后续启动通常明显加快。
-4. 网页可选择 `PP-OCRv6`（默认推荐）或 `PaddleOCR-VL-1.6`；其他值不属于当前白名单，可能让子进程启动失败。
+4. 当前仅支持 `PP-OCRv6`；其他值会回退或返回配置错误。
 
-### 1.7 OCR 模型切换失败或不生效
+### 1.7 OCR 模型配置
 
-网页「模型设置」可选择 `PP-OCRv6`（默认推荐）或 `PaddleOCR-VL-1.6`。后者是视觉文档解析模型，首次使用需要下载约 1.9GB 模型，CPU 推理明显更慢，且依赖图片方向正确；横置照片建议先转正。PP-StructureV3 与不带版本号的 `PaddleOCR-VL` 不属于当前可选项。
+当前仅使用 `PP-OCRv6`，不再提供其他 OCR 模型选项。网页「模型设置」只显示当前模型；`.env` 的 `OCR_MODEL` 用于默认值。
 
-有 NVIDIA 显卡时使用 GPU 版可显著加快 VL：`uv sync --extra ocr-gpu` 后以 `uv run --extra ocr-gpu menu2db` 启动。首次安装会下载数 GB 的 CUDA/cuDNN 依赖；若下载长时间无进展，检查网络后重试，或先在网络较好的环境完成 `uv sync --extra ocr-gpu`。
+有 NVIDIA 显卡时可使用 GPU 版：
 
-按以下现象处理：
+```powershell
+uv sync --extra ocr-gpu
+uv run --extra ocr-gpu menu2db
+```
 
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 保存时返回 HTTP 409 | 存在活动识别或结构化任务，不能关闭正在使用的 OCR 会话 | 等待任务完成后重新保存，无需重启服务 |
-| 保存时返回 HTTP 400 | `ocr_model` 不在上述白名单内 | 使用 `/api/config` 的 `ocr.models` 中的 `id` |
-| 修改 `.env` 的 `OCR_MODEL` 后仍使用旧模型 | 网页保存的本机设置优先于 `.env`，且 `.env` 改动需要重启 | 在网页「模型设置」中切换并保存；以 `/api/config` 的 `ocr.model` 为准 |
-| 切换到首次使用的模型后启动较慢或超时 | 新模型需要下载到 `OCR_CACHE_HOME`；`PaddleOCR-VL-1.6` 约 1.9GB | 按 1.6 检查缓存目录、网络与超时配置；可先运行 `uv run --extra ocr hf download PaddlePaddle/PaddleOCR-VL-1.6 --local-dir C:/pdx_models/official_models/PaddleOCR-VL-1.6` 预下载 |
-
-网页保存成功后会立即关闭旧 OCR 会话，后续识别按新模型重建，无需重启。若使用 `OCR_MODE=fake`，演示模式不加载真实 OCR 模型，下拉选择不参与识别。
+首次安装会下载数 GB 的 CUDA/cuDNN 依赖；若下载长时间无进展，检查网络后重试。可用 `uv run --extra ocr-gpu python -c "import paddle; print(paddle.device.is_compiled_with_cuda())"` 验证输出 `True`。若使用 `OCR_MODE=fake`，演示模式不加载真实 OCR 模型。
 
 ### 1.8 MCP 子进程启动失败
 
