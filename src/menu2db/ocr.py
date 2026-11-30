@@ -23,7 +23,9 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
+import httpx
 from PIL import Image
 
 from .config import Settings, get_settings
@@ -133,6 +135,15 @@ def _image_data_url(data: bytes) -> str:
     else:
         mime = "image/jpeg"
     return "data:" + mime + ";base64," + base64.b64encode(data).decode("ascii")
+
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def _http_client(url: str, timeout: httpx.Timeout) -> httpx.Client:
+    """本机 Ollama 端点忽略系统代理，避免被代理转发成 502。"""
+    host = (urlparse(url).hostname or "").lower()
+    return httpx.Client(timeout=timeout, trust_env=host not in _LOOPBACK_HOSTS)
 
 
 def _as_float(value: Any) -> float | None:
@@ -313,6 +324,164 @@ def _mark_rotated_bboxes(
     return replace(result, width=height, height=width, bbox_reliable=False)
 
 
+OPENAI_COMPAT_OCR_PROMPTS = {
+    "qwen3_vl": (
+        "请识别图片中的全部文字。只输出可见的文字内容，每行一条，保持原始顺序；"
+        "不要翻译、不要解释、不要输出 Markdown 或代码块。"
+    ),
+    # DeepSeek-OCR 官方推荐以 "Free OCR." 触发纯文字输出，再补中文约束。
+    "deepseek_ocr": (
+        "Free OCR.\n"
+        "请逐行输出图片中的全部文字，只保留可见内容，不要解释、不要翻译、不要输出 Markdown。"
+    ),
+}
+DEFAULT_OPENAI_COMPAT_OCR_PROMPT = (
+    "请识别图片中的全部文字。只输出可见的文字内容，每行一条；"
+    "不要解释、不要翻译、不要输出 Markdown 或代码块。"
+)
+
+
+def _strip_code_fence(text: str) -> list[str]:
+    """模型偶尔会用 ``` 包裹输出；丢弃围栏行后再按行拆分。"""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return [line for line in lines if not line.strip().startswith("```")]
+
+
+class OpenAiCompatOcrClient:
+    """经 OpenAI 兼容 /chat/completions 的视觉模型做 OCR。
+
+    只发送图片与提示词；响应纯文本按行转换为 OcrLine（无 bbox/置信度），
+    width/height 取自原图。错误统一转为可展示的中文 OcrError。
+    """
+
+    name = "openai_compat_ocr"
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        effective: Any = None,
+        *,
+        prompt: str | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        if effective is None:
+            from .ocr_settings import get_effective_ocr
+
+            effective = get_effective_ocr(self.settings)
+        self.effective = effective
+        self.provider = str(getattr(effective, "provider", "") or "custom_openai")
+        self.label = str(getattr(effective, "label", "OCR 端点"))
+        self.base_url = str(getattr(effective, "base_url", "") or "").strip().rstrip("/")
+        self.model = str(getattr(effective, "model", "") or "").strip()
+        self.api_key = str(getattr(effective, "api_key", "") or "").strip()
+        self.timeout = max(10.0, float(self.settings.ocr_timeout_seconds))
+        self.prompt = prompt or OPENAI_COMPAT_OCR_PROMPTS.get(
+            self.provider, DEFAULT_OPENAI_COMPAT_OCR_PROMPT
+        )
+
+    def _complete(self, image_data_url: str) -> str:
+        if not self.base_url:
+            raise OcrError("ocr_unavailable", f"{self.label} 未配置 Base URL")
+        if not self.model:
+            raise OcrError("ocr_unavailable", f"{self.label} 未配置模型名")
+        url = f"{self.base_url}/chat/completions"
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": self.prompt},
+                        {"type": "image_url", "image_url": {"url": image_data_url}},
+                    ],
+                }
+            ],
+            "temperature": 0,
+            "stream": False,
+        }
+        headers: dict[str, str] = {}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        try:
+            with _http_client(
+                url, httpx.Timeout(self.timeout, connect=min(10.0, self.timeout))
+            ) as client:
+                response = client.post(url, headers=headers, json=payload)
+        except httpx.TimeoutException as exc:
+            raise OcrError(
+                "ocr_timeout", f"OCR 端点请求超时（{self.timeout:g} 秒）"
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise OcrError("ocr_unavailable", f"无法连接 OCR 端点：{exc}") from exc
+
+        status = response.status_code
+        if status >= 400:
+            if status in (401, 403):
+                raise OcrError(
+                    "ocr_failed",
+                    f"OCR 端点鉴权失败（HTTP {status}），请检查 API Key",
+                )
+            if status == 429 or status >= 500:
+                raise OcrError(
+                    "ocr_failed", f"OCR 端点返回错误（HTTP {status}），请稍后重试"
+                )
+            raise OcrError(
+                "ocr_failed",
+                f"OCR 端点请求失败（HTTP {status}），请检查 Base URL 与模型名",
+            )
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise OcrError("ocr_failed", "OCR 端点返回的不是 JSON 响应") from exc
+        if not isinstance(data, dict):
+            raise OcrError("ocr_failed", "OCR 端点响应格式异常")
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise OcrError("ocr_failed", "OCR 端点响应缺少 choices")
+        choice = choices[0] if isinstance(choices[0], dict) else {}
+        message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+        raw_content = message.get("content")
+        if isinstance(raw_content, list):
+            content = "".join(
+                str(part.get("text", "")) for part in raw_content if isinstance(part, dict)
+            )
+        elif isinstance(raw_content, str):
+            content = raw_content
+        else:
+            content = ""
+        if not content.strip():
+            raise OcrError("ocr_failed", "OCR 端点未返回文字内容")
+        return content
+
+    def ocr_image(self, path: Path) -> OcrPageResult:
+        image_path = Path(path)
+        if not image_path.is_file():
+            raise OcrError("ocr_failed", f"待识别图片不存在：{image_path}")
+        try:
+            image_bytes = image_path.read_bytes()
+        except OSError as exc:
+            raise OcrError("ocr_failed", f"读取待识别图片失败：{exc}") from exc
+        image_size = _image_size(image_bytes)
+        content = self._complete(_image_data_url(image_bytes))
+        lines = tuple(
+            OcrLine(text=line.strip())
+            for line in _strip_code_fence(content)
+            if line.strip()
+        )
+        if not lines:
+            raise OcrError("ocr_failed", "OCR 端点未返回文字内容")
+        return OcrPageResult(
+            lines=lines,
+            width=image_size[0] if image_size else None,
+            height=image_size[1] if image_size else None,
+            text="\n".join(line.text for line in lines),
+            confidence=None,
+        )
+
+    def close(self) -> None:
+        return None
+
+
 class FakeOcrProvider:
     """无 OCR 环境的 Fake：返回夹具（对象或按调用顺序取数组元素）。
 
@@ -409,7 +578,8 @@ def _ocr_python_has_module(python: str) -> bool:
     return result.returncode == 0
 
 
-def ocr_available(settings: Settings | None = None) -> bool:
+def paddle_ocr_available(settings: Settings | None = None) -> bool:
+    """PP-OCRv6 依赖的本地 PaddleOCR MCP 是否可用。"""
     settings = settings or get_settings()
     if settings.ocr_mode == "fake":
         return True
@@ -424,6 +594,19 @@ def ocr_available(settings: Settings | None = None) -> bool:
     return python is not None and _ocr_python_has_module(python)
 
 
+def ocr_available(settings: Settings | None = None) -> bool:
+    """按有效 OCR provider 判断是否具备识别条件（配置层面，不发网络请求）。"""
+    settings = settings or get_settings()
+    from .ocr_settings import get_effective_ocr
+
+    effective = get_effective_ocr(settings)
+    if effective.provider == "paddle_ppocr":
+        return paddle_ocr_available(settings)
+    if effective.provider == "paddle_vl":
+        return False
+    return effective.configured
+
+
 def _nvidia_dll_dirs() -> list[str]:
     """Windows GPU 版 Paddle 需要把 nvidia-* 包的 bin 目录加入 PATH。"""
     root = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
@@ -433,10 +616,30 @@ def _nvidia_dll_dirs() -> list[str]:
 
 
 def get_ocr_provider(settings: Settings | None = None) -> OcrProvider:
+    """按有效 OCR provider 返回常驻 provider；配置不完整时抛出中文 OcrError。"""
     settings = settings or get_settings()
     if settings.ocr_mode == "fake":
         return FakeOcrProvider(settings)
-    return PaddleOcrMcpClient(settings)
+    from .ocr_settings import get_effective_ocr
+
+    effective = get_effective_ocr(settings)
+    if effective.provider == "paddle_ppocr":
+        # PP-OCRv6 的模型名固定，避免 .env 中的历史配置干扰 MCP 启动参数。
+        return PaddleOcrMcpClient(
+            settings.model_copy(update={"ocr_model": effective.model})
+        )
+    if effective.provider == "paddle_vl":
+        raise OcrError(
+            "ocr_unavailable",
+            "PaddleOCR-VL 尚未适配，暂不可用；请改用 PP-OCRv6 或 OpenAI 兼容 OCR",
+        )
+    if not effective.base_url:
+        raise OcrError("ocr_unavailable", f"{effective.label} 未配置 Base URL")
+    if not effective.model:
+        raise OcrError("ocr_unavailable", f"{effective.label} 未配置模型名")
+    if effective.requires_key and not effective.api_key:
+        raise OcrError("ocr_unavailable", f"{effective.label} 未配置 API Key")
+    return OpenAiCompatOcrClient(settings, effective)
 
 
 class PaddleOcrMcpClient:

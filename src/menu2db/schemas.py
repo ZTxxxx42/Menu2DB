@@ -434,6 +434,28 @@ class LLMTestRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=500)
 
 
+class OcrSettingsUpdate(BaseModel):
+    """OCR 引擎设置：api_key 为空/缺省表示保留已保存值。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1, max_length=40)
+    base_url: str | None = Field(default=None, max_length=300)
+    model: str | None = Field(default=None, max_length=100)
+    api_key: str | None = Field(default=None, max_length=500)
+
+
+class OcrTestRequest(BaseModel):
+    """OCR 连接测试允许未保存/未填完的表单值，失败统一返回 ok=false。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(default="", max_length=40)
+    base_url: str | None = Field(default=None, max_length=300)
+    model: str | None = Field(default=None, max_length=100)
+    api_key: str | None = Field(default=None, max_length=500)
+
+
 class DraftItemCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

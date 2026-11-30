@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # 本地 OCR（PaddleOCR MCP，stdio）
     ocr_mode: Literal["mcp", "fake"] = "mcp"
     ocr_python: str = ""
+    # OCR 引擎选择；运行时以 data/ocr_settings.json 为准，此处仅作默认
+    ocr_provider: str = "paddle_ppocr"
+    ocr_base_url: str = ""
+    ocr_api_key: str = ""
     ocr_model: str = DEFAULT_OCR_MODEL
     ocr_timeout_seconds: float = Field(default=300.0, ge=10, le=1800)
     # 中文用户名下 Paddle C++ 推理会解析失败，缓存目录必须放在纯英文路径

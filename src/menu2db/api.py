@@ -19,7 +19,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import delivery, exporters, imaging, llm, normalize, ocr, pipeline
+from . import delivery, exporters, imaging, llm, normalize, ocr, ocr_settings, pipeline
 from .config import Settings, get_settings
 from .db import get_session, init_db
 from .errors import ApiError, error_payload
@@ -42,6 +42,8 @@ from .schemas import (
     JobOut,
     LLMSettingsUpdate,
     LLMTestRequest,
+    OcrSettingsUpdate,
+    OcrTestRequest,
     PageDetailOut,
     PageOut,
     RecognizeRequest,
@@ -161,9 +163,12 @@ def _job_out(batch_id: int) -> JobOut | None:
 
 
 def _public_ocr_config(settings: Settings) -> dict[str, Any]:
+    effective = ocr_settings.get_effective_ocr(settings)
     return {
         "mode": settings.ocr_mode,
-        "model": llm.get_ocr_model(settings),
+        "provider": effective.provider,
+        "label": effective.label,
+        "model": effective.model,
         "models": [dict(option) for option in ocr.OCR_MODEL_OPTIONS],
         "available": ocr.ocr_available(settings),
     }
@@ -325,6 +330,51 @@ def test_llm_settings(
         provider=payload.provider,
         model=payload.model,
         base_url=payload.base_url,
+        api_key=payload.api_key,
+    )
+
+
+@router.get("/api/settings/ocr")
+def read_ocr_settings(settings: AppSettings) -> dict[str, Any]:
+    return ocr_settings.public_ocr_settings(settings)
+
+
+@router.put("/api/settings/ocr")
+def update_ocr_settings(payload: OcrSettingsUpdate, settings: AppSettings) -> dict[str, Any]:
+    with pipeline.registry.idle_guard() as idle:
+        if not idle:
+            raise ApiError(
+                409,
+                "ocr_settings_busy",
+                "识别/结构化任务仍在运行，请等待完成后再切换 OCR 引擎",
+            )
+        try:
+            ocr_settings.save_ocr_settings(
+                provider=payload.provider,
+                base_url=payload.base_url,
+                model=payload.model,
+                api_key=payload.api_key,
+                settings=settings,
+            )
+        except ValueError as exc:
+            raise ApiError(400, "invalid_ocr_settings", str(exc)) from exc
+        # 保存后立即释放常驻 provider，下次识别按新配置惰性创建，无需重启。
+        pipeline.reset_ocr_provider()
+    return ocr_settings.public_ocr_settings(settings)
+
+
+@router.post("/api/settings/ocr/test")
+def test_ocr_settings(
+    settings: AppSettings,
+    payload: OcrTestRequest | None = None,
+) -> dict[str, object]:
+    if payload is None:
+        return ocr_settings.test_ocr(settings)
+    return ocr_settings.test_ocr(
+        settings,
+        provider=payload.provider,
+        base_url=payload.base_url,
+        model=payload.model,
         api_key=payload.api_key,
     )
 
@@ -924,11 +974,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         init_db()
         pipeline.recover_interrupted_batches()
         effective = llm.get_effective_llm(app_settings)
-        effective_ocr_model = llm.get_ocr_model(app_settings)
+        effective_ocr = ocr_settings.get_effective_ocr(app_settings)
         logger.info(
-            "Menu2DB 启动：ocr=%s ocr_model=%s llm=%s model=%s configured=%s data_dir=%s",
+            "Menu2DB 启动：ocr=%s ocr_provider=%s ocr_model=%s llm=%s model=%s configured=%s data_dir=%s",
             app_settings.ocr_mode,
-            effective_ocr_model,
+            effective_ocr.provider,
+            effective_ocr.model,
             effective.provider,
             effective.model,
             effective.configured,

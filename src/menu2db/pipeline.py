@@ -246,10 +246,9 @@ def _get_ocr_provider(settings: Settings) -> ocr.OcrProvider:
     global _ocr_provider
     with _ocr_provider_lock:
         if _ocr_provider is None:
-            effective_settings = settings.model_copy(
-                update={"ocr_model": llm.get_ocr_model(settings)}
-            )
-            _ocr_provider = ocr.get_ocr_provider(effective_settings)
+            # get_ocr_provider 内部按 ocr_settings 解析有效 provider（PP-OCRv6 /
+            # OpenAI 兼容），保存 OCR 设置后由 reset_ocr_provider 触发重建。
+            _ocr_provider = ocr.get_ocr_provider(settings)
         return _ocr_provider
 
 
