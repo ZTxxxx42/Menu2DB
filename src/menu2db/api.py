@@ -12,15 +12,14 @@ from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
-from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import database_admin, exporters, imaging, llm, normalize, ocr, pipeline
+from . import delivery, exporters, imaging, llm, normalize, ocr, pipeline
 from .config import Settings, get_settings
 from .db import get_session, init_db
 from .errors import ApiError, error_payload
@@ -36,7 +35,6 @@ from .schemas import (
     CategoryOut,
     ConfirmRequest,
     ConfirmResponse,
-    DatabaseSettingsPayload,
     DraftItemCreate,
     DraftItemOut,
     DraftItemPatch,
@@ -312,44 +310,6 @@ def test_llm_settings(
         model=payload.model,
         base_url=payload.base_url,
         api_key=payload.api_key,
-    )
-
-
-# ---------------------------------------------------------------------------
-# 数据库设置（SQLite / MySQL / PostgreSQL 运行时切换）
-# ---------------------------------------------------------------------------
-
-
-@router.get("/api/settings/database")
-def get_database_settings(settings: AppSettings) -> dict[str, Any]:
-    return database_admin.describe(settings)
-
-
-@router.post("/api/settings/database/test")
-def test_database_settings(
-    settings: AppSettings,
-    payload: DatabaseSettingsPayload | None = None,
-) -> dict[str, Any]:
-    # 连接失败也返回 200 + ok=false；payload 为空时测试当前配置。
-    return database_admin.test_connection(payload, settings)
-
-
-@router.put("/api/settings/database")
-def update_database_settings(
-    payload: DatabaseSettingsPayload,
-    settings: AppSettings,
-) -> dict[str, Any]:
-    return database_admin.switch_database(payload, settings)
-
-
-@router.get("/api/database/export.db")
-def export_database(settings: AppSettings) -> FileResponse:
-    path = database_admin.export_sqlite_snapshot(settings)
-    return FileResponse(
-        path=str(path),
-        filename=database_admin.export_filename(),
-        media_type="application/vnd.sqlite3",
-        background=BackgroundTask(database_admin.cleanup_temp_file, str(path)),
     )
 
 
@@ -922,6 +882,16 @@ def export_batch(
         content=payload,
         media_type=exporters.MEDIA_TYPES[fmt],
         headers={"Content-Disposition": _content_disposition(filename, batch.id, ext)},
+    )
+
+
+@router.get("/api/batches/{batch_id}/delivery.zip")
+def delivery_package(batch_id: int, session: DbSession) -> Response:
+    filename, payload = delivery.build_delivery_package(session, batch_id)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

@@ -462,28 +462,3 @@ class DraftItemPatch(BaseModel):
     extra: dict[str, Any] | None = None
 
 
-class DatabaseSettingsPayload(BaseModel):
-    """数据库连通性测试 / 切换请求；密码仅用于建连，不回显、不写日志。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    backend: Literal["sqlite", "mysql", "postgresql"]
-    host: str | None = Field(default=None, max_length=255)
-    port: int | None = Field(default=None, ge=1, le=65535)
-    database: str | None = Field(default=None, max_length=128)
-    username: str | None = Field(default=None, max_length=128)
-    password: str | None = Field(default=None, max_length=500)
-    migrate: bool = True
-
-    @field_validator("port", mode="before")
-    @classmethod
-    def _coerce_empty_port(cls, value: Any) -> Any:
-        """前端在 SQLite 模式下会提交空字符串端口，这里统一视为未填写。"""
-        if value is None or value == "":
-            return None
-        if isinstance(value, str):
-            text = value.strip()
-            if not text:
-                return None
-            return int(text) if text.isdigit() else value
-        return value
