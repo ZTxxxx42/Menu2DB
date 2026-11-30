@@ -16,7 +16,7 @@
 | `dual` | 两路都跑，逐行比对名称与价格，冲突标警告 | 高价值价目表，成本约 2 倍 | 是（仅 VLM 那路） |
 
 - `ocr_llm` 默认使用本地 PaddleOCR MCP（`PP-OCRv6`）；也可在「OCR 引擎」中切换自定义 OpenAI 兼容 OCR。
-- `PP-OCRv6` 识别前自动做文档方向分类与去扭曲，手机横拍、倒置的价目表也能处理。
+- `PP-OCRv6` 识别前自动做文档方向分类与去扭曲，手机横拍、倒置的价目表也能处理；`PaddleOCR-VL-1.6` 当前未启用这些预处理，见下方说明。
 - `vlm` / `dual` 需要当前结构化模型支持图片输入（如 `deepseek-flash`、Qwen-VL、GLM-4V、GPT、Claude 等），界面会标注能力并禁用不支持的选项。
 - 支持「仅重新结构化」：换模型时复用已存 OCR 结果，不重新识别图片。
 
@@ -28,9 +28,13 @@
 |---|---|---|
 | PP-OCRv6 | 可用 | 本地 PaddleOCR MCP，默认，速度快 |
 | 自定义 OpenAI 兼容 OCR | 可用 | 填 Base URL、模型名、可选 Key，可接 Ollama/vLLM 等 |
-| PaddleOCR-VL-1.6 | 暂未适配 | 需约 1.9GB 模型，保留选项与提示 |
+| PaddleOCR-VL-1.6 | 可用 | 本地 PaddleOCR MCP，`paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；首次自动下载约 1.9GB 模型；CPU 较慢，NVIDIA GPU 更快 |
 | Qwen3-VL（Ollama） | 需本机 Ollama | `ollama pull qwen3-vl:8b` |
 | DeepSeek-OCR（Ollama） | 需本机 Ollama | `ollama pull deepseek-ocr:3b` |
+
+`PaddleOCR-VL-1.6` 与 `PP-OCRv6` 共用同一个本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具识别，按行返回 Markdown 文本，没有 bbox 与置信度。首次使用会自动从官方源下载约 1.9GB 模型到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；已下载后启动更快。CPU 可运行但较慢，NVIDIA GPU 明显更快（使用 `ocr-gpu` extra）。当前集成未启用方向校正/去扭曲参数（MCP 侧未初始化这些预处理器），严重倾斜或倒置的手机照片识别效果可能不如 `PP-OCRv6`；建议先摆正图片，或该场景继续用 `PP-OCRv6`。
+
+该引擎用于 `ocr_llm` 与 `dual` 模式的本地文字识别，`vlm` 模式不受影响。「测试连接」会检查 MCP 环境：模型未缓存时也返回可用，并提示首次识别将下载模型。
 
 配置保存在本机 `data/ocr_settings.json`，Key 不回显。`ocr_llm` / `dual` 都使用所选引擎。
 
@@ -133,7 +137,7 @@ uv run --extra ocr-gpu menu2db
 | `LLM_API_KEY` / `LLM_MODEL` | 默认模型服务的密钥与模型（默认 DeepSeek `deepseek-flash`；网页设置优先） |
 | `OCR_MODE` | `mcp`（真实）或 `fake`（演示/测试） |
 | `OCR_PYTHON` | OCR 解释器路径；**留空 = 主环境 `sys.executable`（推荐）** |
-| `OCR_MODEL` | 默认 OCR 模型，当前仅支持 `PP-OCRv6` |
+| `OCR_MODEL` | 默认 OCR 模型，当前仅支持 `PP-OCRv6`；`PaddleOCR-VL-1.6` 请在网页「OCR 引擎」中选择，不经过该白名单 |
 | `OCR_CACHE_HOME` | Paddle 模型缓存目录（必须是 ASCII 路径） |
 | `OCR_DISABLE_MKLDNN` | 是否关闭 oneDNN（默认 true） |
 | `RECOGNITION_MODE` | `background` / `inline`（测试） |
