@@ -58,11 +58,10 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 - `/api/config` 的 `extraction` 给出模式目录，`llm.presets[].supports_text/supports_vision` 给出模型能力；前端据此启用/禁用模式。
 
 - `ocr.model` 是当前有效模型，依次采用本机设置文件、`.env` 的 `OCR_MODEL`、默认值 `PP-OCRv6`。`ocr.models` 是前端下拉目录，每项包含 `id`、`label`、`description`，仅开放：
-  - `PP-OCRv6`（默认推荐）；
-  - `PP-OCRv5`；
-  - `PP-OCRv5-latin`（仅拉丁文字，不适合中文价目表）。
+  - `PP-OCRv6`（默认推荐，通用 OCR）；
+  - `PaddleOCR-VL-1.6`（视觉文档解析，复杂版式更强；首次使用需下载较大模型，CPU 较慢）。
 
-  PP-StructureV3 与 PaddleOCR-VL 尚未适配，不属于合法选项。
+  其他模型值（包括 `PP-OCRv5`、`PP-OCRv5-latin`、`PP-StructureV3`、不带版本号的 `PaddleOCR-VL`）不属于合法选项。
 
 - `PUT /api/settings/llm` 可传入 `ocr_model` 切换 OCR 模型；非法值返回 400。保存后立即关闭旧 OCR 会话，下次识别按新模型重建，无需重启；若存在活动识别或结构化任务，切换返回 409，应等待任务完成后重试。
 

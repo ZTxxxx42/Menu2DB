@@ -2,7 +2,7 @@
 
 ## 目标
 
-在网页「模型设置」中允许选择本地 OCR 模型，保存后立即生效且无需重启服务。仅开放当前 `ocr` 工具可直接使用的 `PP-OCRv6`、`PP-OCRv5`、`PP-OCRv5-latin`，不提供尚未适配的 PP-StructureV3 / PaddleOCR-VL。
+在网页「模型设置」中允许选择本地 OCR 模型，保存后立即生效且无需重启服务。根据实际业务范围，仅开放 `PP-OCRv6` 与 `PaddleOCR-VL-1.6`；`PP-OCRv5` / `PP-OCRv5-latin` 不再提供，PP-StructureV3 与不带版本号的 `PaddleOCR-VL` 不开放。
 
 ## 方案
 
@@ -14,7 +14,7 @@
 ## 备选方案
 
 1. 仅修改 `.env` 并重启：实现最简单，但不符合网页选择和立即生效需求。
-2. 同时适配 StructureV3 / PaddleOCR-VL：工具和返回结构不同，属于独立功能，本期排除。
+2. 同时适配 StructureV3 / 全部 PaddleOCR-VL 版本：属于独立功能，本期仅接入 `PaddleOCR-VL-1.6` 并解析其 Markdown 输出。
 3. 独立 OCR 设置 API 与页面：职责更清晰但重复交互和持久化逻辑，当前小项目收益不足。
 
 采用现有模型设置统一保存方案，因为改动最小、交互一致，并能避免分两次保存造成的部分成功。

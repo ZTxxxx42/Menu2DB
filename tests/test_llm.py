@@ -134,7 +134,7 @@ def test_invalid_env_ocr_model_falls_back_to_default(tmp_path):
 
 
 def test_saved_ocr_model_overrides_env(tmp_path):
-    settings = _settings(tmp_path, ocr_model="PP-OCRv5")
+    settings = _settings(tmp_path, ocr_model="PaddleOCR-VL-1.6")
     llm.save_llm_settings(
         provider="openai",
         model="gpt-5",
@@ -145,15 +145,15 @@ def test_saved_ocr_model_overrides_env(tmp_path):
 
 
 def test_llm_only_save_does_not_pin_env_ocr_model(tmp_path):
-    settings = _settings(tmp_path, ocr_model="PP-OCRv5")
+    settings = _settings(tmp_path, ocr_model="PaddleOCR-VL-1.6")
     llm.save_llm_settings(provider="openai", model="gpt-5", settings=settings)
     record = json.loads(llm.settings_path(settings).read_text(encoding="utf-8"))
     assert "ocr_model" not in record
-    assert llm.get_ocr_model(settings) == "PP-OCRv5"
+    assert llm.get_ocr_model(settings) == "PaddleOCR-VL-1.6"
 
 
 def test_llm_only_save_preserves_existing_saved_ocr_model(tmp_path):
-    settings = _settings(tmp_path, ocr_model="PP-OCRv5")
+    settings = _settings(tmp_path, ocr_model="PaddleOCR-VL-1.6")
     llm.save_llm_settings(
         provider="openai",
         model="gpt-5",
@@ -167,7 +167,7 @@ def test_llm_only_save_preserves_existing_saved_ocr_model(tmp_path):
 
 
 def test_save_ocr_model_preserves_llm_settings_and_key(tmp_path):
-    settings = _settings(tmp_path, llm_api_key="", ocr_model="PP-OCRv5")
+    settings = _settings(tmp_path, llm_api_key="", ocr_model="PaddleOCR-VL-1.6")
     llm.save_llm_settings(
         provider="openai",
         model="gpt-5",

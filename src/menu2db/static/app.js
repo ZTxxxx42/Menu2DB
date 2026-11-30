@@ -892,12 +892,7 @@
       const option = document.createElement('option');
       const id = String(item.id);
       const label = item.label || id;
-      let description = item.description ? String(item.description) : '';
-      if (id === 'PP-OCRv5-latin' && !description.includes('仅拉丁文字，不适合中文价目表')) {
-        description = description
-          ? `${description}；仅拉丁文字，不适合中文价目表`
-          : '仅拉丁文字，不适合中文价目表';
-      }
+      const description = item.description ? String(item.description) : '';
       option.value = id;
       option.textContent = description ? `${label} — ${description}` : label;
       ocrSelect.append(option);

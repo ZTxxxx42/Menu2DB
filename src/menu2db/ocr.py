@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,27 +32,25 @@ from .config import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-OCR_TOOL_NAME = "ocr"
 OCR_ARGS = ("-m", "paddleocr_mcp")
 OCR_EXTRA_ARGS = ("--ppocr_source", "local")
 OCR_MODEL_OPTIONS = (
     {
         "id": "PP-OCRv6",
         "label": "PP-OCRv6",
-        "description": "新一代多语言 OCR 模型，适合中文价目表",
+        "description": "通用 OCR，速度快，适合清晰价目表（默认）",
     },
     {
-        "id": "PP-OCRv5",
-        "label": "PP-OCRv5",
-        "description": "稳定的多语言 OCR 模型，适合中文价目表",
-    },
-    {
-        "id": "PP-OCRv5-latin",
-        "label": "PP-OCRv5-latin",
-        "description": "仅拉丁文字，不适合中文价目表",
+        "id": "PaddleOCR-VL-1.6",
+        "label": "PaddleOCR-VL-1.6",
+        "description": "视觉文档解析，复杂版式与表格更强；首次下载较大，CPU 较慢",
     },
 )
 _OCR_MODEL_IDS = {option["id"] for option in OCR_MODEL_OPTIONS}
+_OCR_MODEL_TOOLS = {
+    "PP-OCRv6": "ocr",
+    "PaddleOCR-VL-1.6": "paddleocr_vl",
+}
 
 
 def normalize_ocr_model(value: object) -> str:
@@ -60,6 +59,10 @@ def normalize_ocr_model(value: object) -> str:
     if model not in _OCR_MODEL_IDS:
         raise ValueError("不支持的 OCR 模型")
     return model
+
+
+def ocr_tool_name(model: object) -> str:
+    return _OCR_MODEL_TOOLS[normalize_ocr_model(model)]
 
 
 class OcrError(Exception):
@@ -279,6 +282,40 @@ def _merge_ocr_results(pages: list[OcrPageResult]) -> OcrPageResult:
     )
 
 
+def parse_markdown_texts(texts: list[str]) -> OcrPageResult:
+    """解析 PaddleOCR-VL 的 Markdown 输出为文本行。"""
+    if not texts:
+        raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
+    blocks = [
+        text.strip()
+        for text in texts
+        if text.strip() and not re.fullmatch(r"Pages:\s*\d+", text.strip())
+    ]
+    if not blocks:
+        raise OcrError("ocr_failed", "OCR 服务未返回文档内容")
+    source = "\n".join(blocks)
+    source = re.sub(r"<img[^>]*>", "", source, flags=re.IGNORECASE)
+    source = re.sub(r"<br\s*/?>", "\n", source, flags=re.IGNORECASE)
+    lines: list[OcrLine] = []
+    for raw_line in source.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.fullmatch(r"[\s|:\-]+", line):
+            continue
+        line = re.sub(r"^#+\s*", "", line).replace("**", "")
+        if line:
+            lines.append(OcrLine(text=line))
+    if not lines:
+        raise OcrError("ocr_failed", "OCR 服务未返回可用文本行")
+    text = "\n".join(line.text for line in lines)
+    return OcrPageResult(
+        lines=tuple(lines),
+        text=text,
+        raw={"format": "markdown", "text": text, "text_lines": [line.to_dict() for line in lines]},
+    )
+
+
 def parse_ocr_texts(texts: list[str]) -> OcrPageResult:
     """MCP 可能返回一个或多个 TextContent，逐个兜底解析后合并。"""
     if not texts:
@@ -299,6 +336,26 @@ def parse_ocr_texts(texts: list[str]) -> OcrPageResult:
         if len(pages) == 1:
             return pages[0]
         return _merge_ocr_results(pages)
+
+
+def _drop_out_of_bounds_bboxes(
+    result: OcrPageResult, width: int, height: int
+) -> OcrPageResult:
+    """文档方向校正后 bbox 可能位于旋转后的坐标系；越界时不再用于原图高亮。"""
+    def inside(bbox: tuple[float, float, float, float] | None) -> bool:
+        if bbox is None:
+            return True
+        return -1 <= bbox[0] <= width + 1 and -1 <= bbox[1] <= height + 1 and bbox[2] <= width + 1 and bbox[3] <= height + 1
+
+    if all(inside(line.bbox) for line in result.lines):
+        return result
+    lines = tuple(replace(line, bbox=None) for line in result.lines)
+    raw = result.raw
+    if isinstance(raw, dict):
+        raw = dict(raw)
+        if "text_lines" in raw:
+            raw["text_lines"] = [line.to_dict() for line in lines]
+    return replace(result, lines=lines, raw=raw)
 
 
 class FakeOcrProvider:
@@ -561,10 +618,31 @@ class PaddleOcrMcpClient:
             session = self._session
             if session is None:
                 raise OcrError("ocr_unavailable", "OCR 会话不可用")
-            arguments = {"input_data": image_data_url, "output_mode": "detailed"}
+            try:
+                tool_name = ocr_tool_name(self.settings.ocr_model)
+            except ValueError as exc:
+                raise OcrError("ocr_unavailable", str(exc)) from exc
+            arguments = {
+                "input_data": image_data_url,
+                "output_mode": "detailed",
+                "return_images": False,
+            }
+            if tool_name == "paddleocr_vl":
+                # 手机翻拍/扫描件常带旋转与透视，交给文档方向分类与去扭曲处理。
+                arguments["runtime_params"] = {
+                    "use_doc_orientation_classify": True,
+                    "use_doc_unwarping": True,
+                }
+            else:
+                # PP-OCR 默认不做整页方向校正；横置菜单会把 48 读成 84。
+                arguments["runtime_params"] = {
+                    "use_doc_orientation_classify": True,
+                    "use_doc_unwarping": True,
+                    "use_textline_orientation": True,
+                }
             try:
                 result = await session.call_tool(
-                    OCR_TOOL_NAME,
+                    tool_name,
                     arguments,
                     read_timeout_seconds=self.timeout,
                 )
@@ -583,6 +661,8 @@ class PaddleOcrMcpClient:
                 raise OcrError("ocr_failed", f"OCR 服务返回错误：{detail}")
             if not texts:
                 raise OcrError("ocr_failed", "OCR 服务未返回文本内容")
+            if tool_name == "paddleocr_vl":
+                return parse_markdown_texts(texts)
             return parse_ocr_texts(texts)
 
     def _reset_now(self) -> None:
@@ -628,12 +708,14 @@ class PaddleOcrMcpClient:
                     self._call_async(image_data_url), self._loop
                 )
                 result = future.result(timeout=self.timeout + 30)
-                if image_size and (result.width is None or result.height is None):
-                    result = replace(
-                        result,
-                        width=result.width or image_size[0],
-                        height=result.height or image_size[1],
-                    )
+                if image_size:
+                    result = _drop_out_of_bounds_bboxes(result, *image_size)
+                    if result.width is None or result.height is None:
+                        result = replace(
+                            result,
+                            width=result.width or image_size[0],
+                            height=result.height or image_size[1],
+                        )
                 return result
             except concurrent.futures.TimeoutError:
                 last_error = OcrError("ocr_timeout", f"OCR 识别超时（{self.timeout:g} 秒）")

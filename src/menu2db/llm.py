@@ -29,7 +29,7 @@ from .schemas import ExtractionPage
 
 logger = logging.getLogger(__name__)
 
-MAX_TOKENS = 8192
+MAX_TOKENS = 16384
 TEST_MAX_TOKENS = 1024
 TEST_SYSTEM_PROMPT = "你是连通性测试助手。只输出 json，不要输出其他内容。"
 TEST_USER_PROMPT = '请只输出这个 json：{"ok": true}'

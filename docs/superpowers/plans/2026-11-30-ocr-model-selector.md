@@ -10,9 +10,11 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-30-ocr-model-selector-design.md`
 
+> 2026-12-01 范围变更：按业务需要，模型目录调整为 `PP-OCRv6` 与 `PaddleOCR-VL-1.6`，移除 PP-OCRv5 / PP-OCRv5-latin。以下历史任务文字中的三模型表述以本行为准。
+
 ## 全局约束
 
-- 仅支持 `PP-OCRv6`、`PP-OCRv5`、`PP-OCRv5-latin`。
+- 仅支持 `PP-OCRv6`、`PaddleOCR-VL-1.6`。
 - 默认仍为 `PP-OCRv6`，`.env` 的 `OCR_MODEL` 是未保存网页设置时的回退值。
 - 不返回或记录任何 LLM API Key。
 - 活动识别任务存在时切换返回 409。

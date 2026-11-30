@@ -16,6 +16,7 @@
 | `dual` | 两路都跑，逐行比对名称与价格，冲突标警告 | 高价值价目表，成本约 2 倍 | 是（仅 VLM 那路） |
 
 - 本地 OCR 使用 PaddlePaddle 官方 MCP 服务器（`paddleocr-mcp`），输出文本、置信度与坐标；模型可在网页「模型设置」中选择。
+- 识别前自动做文档方向分类与去扭曲，手机横拍、倒置的价目表也能处理。
 - `vlm` / `dual` 需要当前结构化模型支持图片输入（如 `deepseek-flash`、Qwen-VL、GLM-4V、GPT、Claude 等），界面会标注能力并禁用不支持的选项。
 - 支持「仅重新结构化」：换模型时复用已存 OCR 结果，不重新识别图片。
 
@@ -41,11 +42,17 @@
 
 同一弹窗的「本地 OCR 模型」提供：
 
-- `PP-OCRv6`（默认推荐）
-- `PP-OCRv5`
-- `PP-OCRv5-latin`（仅拉丁文字，不适合中文价目表）
+- `PP-OCRv6`（默认推荐，速度快）
+- `PaddleOCR-VL-1.6`（视觉文档解析，复杂版式与表格更强；首次使用会下载较大模型，CPU 推理较慢）
 
-网页保存的 OCR 模型优先于 `.env` 的 `OCR_MODEL`；保存后立即关闭旧 OCR 会话，下次识别按新模型重建，无需重启。存在活动识别或结构化任务时，切换会返回 HTTP 409，请等待任务完成后再保存。PP-StructureV3 与 PaddleOCR-VL 尚未适配，不在可选项中。
+网页保存的 OCR 模型优先于 `.env` 的 `OCR_MODEL`；保存后立即关闭旧 OCR 会话，下次识别按新模型重建，无需重启。存在活动识别或结构化任务时，切换会返回 HTTP 409，请等待任务完成后再保存。
+
+首次使用 `PaddleOCR-VL-1.6` 需要下载约 1.9GB 权重，CPU 推理明显慢于 PP-OCRv6。可先预下载（目录需与 `OCR_CACHE_HOME` 一致）：
+
+```bash
+uv run --extra ocr hf download PaddlePaddle/PaddleOCR-VL-1.6 \
+  --local-dir C:/pdx_models/official_models/PaddleOCR-VL-1.6
+```
 
 ## 数据库支持
 
@@ -94,7 +101,7 @@ uv run --extra ocr menu2db
 | `LLM_API_KEY` / `LLM_MODEL` | 默认模型服务的密钥与模型（默认 DeepSeek `deepseek-flash`；网页设置优先） |
 | `OCR_MODE` | `mcp`（真实）或 `fake`（演示/测试） |
 | `OCR_PYTHON` | OCR 解释器路径；**留空 = 主环境 `sys.executable`（推荐）** |
-| `OCR_MODEL` | 默认 OCR 模型：`PP-OCRv6` / `PP-OCRv5` / `PP-OCRv5-latin`（网页设置优先） |
+| `OCR_MODEL` | 默认 OCR 模型：`PP-OCRv6` / `PaddleOCR-VL-1.6`（网页设置优先） |
 | `OCR_CACHE_HOME` | Paddle 模型缓存目录（必须是 ASCII 路径） |
 | `OCR_DISABLE_MKLDNN` | 是否关闭 oneDNN（默认 true） |
 | `RECOGNITION_MODE` | `background` / `inline`（测试） |

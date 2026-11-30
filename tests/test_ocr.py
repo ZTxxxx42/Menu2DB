@@ -22,18 +22,17 @@ from menu2db.ocr import (
 
 def test_ocr_model_catalog():
     options = list(ocr.OCR_MODEL_OPTIONS)
-    assert [option["id"] for option in options] == ["PP-OCRv6", "PP-OCRv5", "PP-OCRv5-latin"]
+    assert [option["id"] for option in options] == ["PP-OCRv6", "PaddleOCR-VL-1.6"]
     assert all(option["label"] and option["description"] for option in options)
-    latin = next(option for option in options if option["id"] == "PP-OCRv5-latin")
-    assert "不适合中文" in latin["description"]
+    assert ocr.ocr_tool_name("PP-OCRv6") == "ocr"
+    assert ocr.ocr_tool_name("PaddleOCR-VL-1.6") == "paddleocr_vl"
 
 
 @pytest.mark.parametrize(
     "value,expected",
     [
         ("PP-OCRv6", "PP-OCRv6"),
-        (" PP-OCRv5 ", "PP-OCRv5"),
-        ("PP-OCRv5-latin", "PP-OCRv5-latin"),
+        (" PaddleOCR-VL-1.6 ", "PaddleOCR-VL-1.6"),
     ],
 )
 def test_normalize_ocr_model_accepts_whitelist(value, expected):
@@ -42,11 +41,49 @@ def test_normalize_ocr_model_accepts_whitelist(value, expected):
 
 @pytest.mark.parametrize(
     "value",
-    [None, "", " ", "PP-OCRv4", "pp-ocrv5", "PP-StructureV3", "PaddleOCR-VL", 42],
+    [
+        None,
+        "",
+        " ",
+        "PP-OCRv4",
+        "PP-OCRv5",
+        "PP-OCRv5-latin",
+        "PaddleOCR-VL",
+        "PP-StructureV3",
+        42,
+    ],
 )
 def test_normalize_ocr_model_rejects_invalid_values(value):
     with pytest.raises(ValueError):
         ocr.normalize_ocr_model(value)
+
+
+def test_parse_markdown_texts_from_paddleocr_vl():
+    result = ocr.parse_markdown_texts(
+        [
+            '## 餐后主食\n\n| 品名 | 价格 |\n| --- | --- |\n| 扬州蛋炒饭 | 15 |\n<img src="x.jpg"/>',
+            "Pages: 1",
+        ]
+    )
+    assert [line.text for line in result.lines] == [
+        "餐后主食",
+        "| 品名 | 价格 |",
+        "| 扬州蛋炒饭 | 15 |",
+    ]
+    assert result.raw["format"] == "markdown"
+
+
+def test_drop_out_of_bounds_bboxes_after_rotation():
+    result = ocr.OcrPageResult(
+        lines=(
+            ocr.OcrLine("菜名", bbox=(10, 10, 100, 40)),
+            ocr.OcrLine("价格", bbox=(10, 1500, 80, 1560)),
+        ),
+        raw={"text_lines": [{"text": "菜名"}]},
+    )
+    cleaned = ocr._drop_out_of_bounds_bboxes(result, 1706, 1280)
+    assert all(line.bbox is None for line in cleaned.lines)
+    assert all(item["bbox"] is None for item in cleaned.raw["text_lines"])
 
 
 def test_fake_provider_parses_fixture():

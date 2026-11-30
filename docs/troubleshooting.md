@@ -91,11 +91,11 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 1. 确认 `OCR_CACHE_HOME` 可写、磁盘空间充足、网络可访问模型下载源。
 2. 临时提高超时（允许范围 10–1800 秒），例如 `OCR_TIMEOUT_SECONDS=900`，重启后重试。
 3. 成功识别一页后模型会缓存，后续启动通常明显加快。
-4. 网页可选择 `PP-OCRv6`（默认推荐）、`PP-OCRv5` 或 `PP-OCRv5-latin`；latin 仅适用于拉丁文字，不适合中文价目表。其他值不属于当前白名单，可能让子进程启动失败。
+4. 网页可选择 `PP-OCRv6`（默认推荐）或 `PaddleOCR-VL-1.6`；其他值不属于当前白名单，可能让子进程启动失败。
 
 ### 1.7 OCR 模型切换失败或不生效
 
-网页「模型设置」可选择 `PP-OCRv6`（默认推荐）、`PP-OCRv5`、`PP-OCRv5-latin`。其中 latin 仅适用于拉丁文字，不适合中文价目表；PP-StructureV3 与 PaddleOCR-VL 尚未适配，不能只修改模型名启用。
+网页「模型设置」可选择 `PP-OCRv6`（默认推荐）或 `PaddleOCR-VL-1.6`。后者是视觉文档解析模型，首次使用需要下载较大模型，CPU 推理也明显更慢，请预留时间与磁盘空间；PP-StructureV3 与不带版本号的 `PaddleOCR-VL` 不属于当前可选项。
 
 按以下现象处理：
 
@@ -104,7 +104,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 | 保存时返回 HTTP 409 | 存在活动识别或结构化任务，不能关闭正在使用的 OCR 会话 | 等待任务完成后重新保存，无需重启服务 |
 | 保存时返回 HTTP 400 | `ocr_model` 不在上述白名单内 | 使用 `/api/config` 的 `ocr.models` 中的 `id` |
 | 修改 `.env` 的 `OCR_MODEL` 后仍使用旧模型 | 网页保存的本机设置优先于 `.env`，且 `.env` 改动需要重启 | 在网页「模型设置」中切换并保存；以 `/api/config` 的 `ocr.model` 为准 |
-| 切换到首次使用的模型后启动较慢或超时 | 新模型需要下载到 `OCR_CACHE_HOME` | 按 1.6 检查缓存目录、网络与超时配置 |
+| 切换到首次使用的模型后启动较慢或超时 | 新模型需要下载到 `OCR_CACHE_HOME`；`PaddleOCR-VL-1.6` 约 1.9GB | 按 1.6 检查缓存目录、网络与超时配置；可先运行 `uv run --extra ocr hf download PaddlePaddle/PaddleOCR-VL-1.6 --local-dir C:/pdx_models/official_models/PaddleOCR-VL-1.6` 预下载 |
 
 网页保存成功后会立即关闭旧 OCR 会话，后续识别按新模型重建，无需重启。若使用 `OCR_MODE=fake`，演示模式不加载真实 OCR 模型，下拉选择不参与识别。
 

@@ -398,20 +398,17 @@ def test_config_exposes_ocr_model_catalog(client):
     config = response.json()["ocr"]
     assert [option["id"] for option in config["models"]] == [
         "PP-OCRv6",
-        "PP-OCRv5",
-        "PP-OCRv5-latin",
+        "PaddleOCR-VL-1.6",
     ]
     assert config["model"] in {option["id"] for option in config["models"]}
     assert all(option["label"] and option["description"] for option in config["models"])
-    latin = next(option for option in config["models"] if option["id"] == "PP-OCRv5-latin")
-    assert "不适合中文" in latin["description"]
 
 
 def test_legacy_settings_without_ocr_model_falls_back_to_env(tmp_path):
     settings = Settings(
         data_dir=tmp_path,
         ocr_mode="fake",
-        ocr_model="PP-OCRv5-latin",
+        ocr_model="PaddleOCR-VL-1.6",
         llm_provider="fake",
     )
     llm.settings_path(settings).write_text(
@@ -428,11 +425,14 @@ def test_legacy_settings_without_ocr_model_falls_back_to_env(tmp_path):
     with TestClient(create_app(settings)) as legacy_client:
         response = legacy_client.get("/api/config")
     assert response.status_code == 200
-    assert response.json()["ocr"]["model"] == "PP-OCRv5-latin"
+    assert response.json()["ocr"]["model"] == "PaddleOCR-VL-1.6"
     assert "sk-legacy-secret" not in response.text
 
 
-@pytest.mark.parametrize("ocr_model", ["", "PP-OCRv4", "PaddleOCR-VL"])
+@pytest.mark.parametrize(
+    "ocr_model",
+    ["", "PP-OCRv4", "PP-OCRv5", "PP-OCRv5-latin", "PaddleOCR-VL", "PP-StructureV3"],
+)
 def test_update_ocr_model_rejects_invalid_values(client, data_dir, ocr_model):
     before = client.get("/api/config").json()["ocr"]
     response = client.put(
@@ -456,7 +456,9 @@ def test_update_ocr_model_too_long_is_schema_error(client):
 
 def test_update_ocr_model_conflict_only_when_active_job_changes_value(client):
     current = client.get("/api/config").json()["ocr"]["model"]
-    changed = next(model for model in ("PP-OCRv6", "PP-OCRv5") if model != current)
+    changed = next(
+        model for model in ("PP-OCRv6", "PaddleOCR-VL-1.6") if model != current
+    )
     pipeline.registry.start(999999, [1])
 
     same = client.put(
@@ -492,7 +494,9 @@ def test_update_ocr_model_closes_old_provider_and_recreates_lazily(client, monke
 
     monkeypatch.setattr(ocr, "get_ocr_provider", factory)
     current = client.get("/api/config").json()["ocr"]["model"]
-    changed = next(model for model in ("PP-OCRv6", "PP-OCRv5") if model != current)
+    changed = next(
+        model for model in ("PP-OCRv6", "PaddleOCR-VL-1.6") if model != current
+    )
     old_provider = FakeProvider(client.app.state.settings)
     monkeypatch.setattr(pipeline, "_ocr_provider", old_provider)
 
