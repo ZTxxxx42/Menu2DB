@@ -89,6 +89,17 @@ uv run --extra ocr menu2db
 # 打开 http://127.0.0.1:8000
 ```
 
+有 NVIDIA 显卡时可改用 GPU 版 Paddle（首次安装约需下载数 GB CUDA 依赖）：
+
+```bash
+uv sync --extra ocr-gpu
+# 若未自动选择 GPU，可显式指定（PowerShell）
+$env:PADDLEOCR_MCP_DEVICE = "gpu"
+uv run --extra ocr-gpu menu2db
+```
+
+可用 `uv run --extra ocr-gpu python -c "import paddle; print(paddle.device.is_compiled_with_cuda())"` 确认输出 `True`。不要交替使用 `--extra ocr` 与 `--extra ocr-gpu` 启动，否则 uv 会切换 Paddle 版本。
+
 首次使用某个 OCR 模型会自动将其下载到 `OCR_CACHE_HOME`。
 
 ## 配置项

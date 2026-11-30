@@ -97,6 +97,8 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 网页「模型设置」可选择 `PP-OCRv6`（默认推荐）或 `PaddleOCR-VL-1.6`。后者是视觉文档解析模型，首次使用需要下载约 1.9GB 模型，CPU 推理明显更慢，且依赖图片方向正确；横置照片建议先转正。PP-StructureV3 与不带版本号的 `PaddleOCR-VL` 不属于当前可选项。
 
+有 NVIDIA 显卡时使用 GPU 版可显著加快 VL：`uv sync --extra ocr-gpu` 后以 `uv run --extra ocr-gpu menu2db` 启动。首次安装会下载数 GB 的 CUDA/cuDNN 依赖；若下载长时间无进展，检查网络后重试，或先在网络较好的环境完成 `uv sync --extra ocr-gpu`。
+
 按以下现象处理：
 
 | 现象 | 原因 | 处理 |
