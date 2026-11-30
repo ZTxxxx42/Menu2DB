@@ -88,17 +88,21 @@ class OcrPageResult:
     text: str = ""
     confidence: float | None = None
     raw: dict[str, Any] | None = None
+    # 方向校正后 bbox 位于旋转坐标系：仍供大模型配对，但不用于原图高亮。
+    bbox_reliable: bool = True
 
     def to_dict(self) -> dict[str, Any]:
-        if self.raw is not None:
-            return self.raw
-        return {
+        data = dict(self.raw) if self.raw is not None else {
             "text": self.text,
             "confidence": self.confidence,
-            "width": self.width,
-            "height": self.height,
             "text_lines": [line.to_dict() for line in self.lines],
         }
+        if self.width is not None:
+            data.setdefault("width", self.width)
+        if self.height is not None:
+            data.setdefault("height", self.height)
+        data["bbox_reliable"] = self.bbox_reliable
+        return data
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False)
@@ -253,8 +257,8 @@ def parse_ocr_payload(data: Any) -> OcrPageResult:
         text=text or "\n".join(line.text for line in lines),
         confidence=_as_confidence(payload.get("confidence")),
         raw=raw_payload,
+        bbox_reliable=bool(payload.get("bbox_reliable", True)),
     )
-
 
 
 def _merge_ocr_results(pages: list[OcrPageResult]) -> OcrPageResult:
@@ -265,6 +269,7 @@ def _merge_ocr_results(pages: list[OcrPageResult]) -> OcrPageResult:
         height=next((page.height for page in pages if page.height), None),
         text=chr(10).join(page.text for page in pages if page.text),
         raw={"text_lines": [line.to_dict() for line in lines]},
+        bbox_reliable=all(page.bbox_reliable for page in pages),
     )
 
 
@@ -290,10 +295,14 @@ def parse_ocr_texts(texts: list[str]) -> OcrPageResult:
         return _merge_ocr_results(pages)
 
 
-def _drop_out_of_bounds_bboxes(
+def _mark_rotated_bboxes(
     result: OcrPageResult, width: int, height: int
 ) -> OcrPageResult:
-    """文档方向校正后 bbox 可能位于旋转后的坐标系；越界时不再用于原图高亮。"""
+    """方向校正后 bbox 越界说明坐标位于旋转后的画面。
+
+    保留 bbox 供大模型按空间位置配对菜名与价格，同时把页面尺寸换成
+    旋转后的宽高；标记 bbox_reliable=False，前端不使用它做原图高亮。
+    """
     def inside(bbox: tuple[float, float, float, float] | None) -> bool:
         if bbox is None:
             return True
@@ -301,13 +310,7 @@ def _drop_out_of_bounds_bboxes(
 
     if all(inside(line.bbox) for line in result.lines):
         return result
-    lines = tuple(replace(line, bbox=None) for line in result.lines)
-    raw = result.raw
-    if isinstance(raw, dict):
-        raw = dict(raw)
-        if "text_lines" in raw:
-            raw["text_lines"] = [line.to_dict() for line in lines]
-    return replace(result, lines=lines, raw=raw)
+    return replace(result, width=height, height=width, bbox_reliable=False)
 
 
 class FakeOcrProvider:
@@ -658,7 +661,7 @@ class PaddleOcrMcpClient:
                 )
                 result = future.result(timeout=self.timeout + 30)
                 if image_size:
-                    result = _drop_out_of_bounds_bboxes(result, *image_size)
+                    result = _mark_rotated_bboxes(result, *image_size)
                     if result.width is None or result.height is None:
                         result = replace(
                             result,

@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -732,6 +732,17 @@ def _sum_optional(values: list[int | None]) -> int | None:
     return sum(value or 0 for value in values)
 
 
+def _strip_untrusted_bboxes(
+    result: llm.StructureResult, ocr_result: ocr.OcrPageResult
+) -> llm.StructureResult:
+    """方向校正后的 bbox 只供模型配对，不进入前端高亮。"""
+    if ocr_result.bbox_reliable:
+        return result
+    rows = [row.model_copy(update={"bbox": None}) for row in result.page.rows]
+    page = result.page.model_copy(update={"rows": rows})
+    return replace(result, page=page)
+
+
 def _payload_from_result(
     result: llm.StructureResult,
     *,
@@ -893,6 +904,7 @@ def _extract_page(
             total_pages=total_pages,
             known_categories=known,
         )
+        result = _strip_untrusted_bboxes(result, ocr_result)
         return _payload_from_result(
             result,
             mode=mode,

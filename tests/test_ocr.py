@@ -57,7 +57,7 @@ def test_normalize_ocr_model_rejects_invalid_values(value):
         ocr.normalize_ocr_model(value)
 
 
-def test_drop_out_of_bounds_bboxes_after_rotation():
+def test_mark_rotated_bboxes_keeps_boxes_and_swaps_dimensions():
     result = ocr.OcrPageResult(
         lines=(
             ocr.OcrLine("菜名", bbox=(10, 10, 100, 40)),
@@ -65,9 +65,15 @@ def test_drop_out_of_bounds_bboxes_after_rotation():
         ),
         raw={"text_lines": [{"text": "菜名"}]},
     )
-    cleaned = ocr._drop_out_of_bounds_bboxes(result, 1706, 1280)
-    assert all(line.bbox is None for line in cleaned.lines)
-    assert all(item["bbox"] is None for item in cleaned.raw["text_lines"])
+    marked = ocr._mark_rotated_bboxes(result, 1706, 1280)
+    assert marked.bbox_reliable is False
+    assert (marked.width, marked.height) == (1280, 1706)
+    assert marked.lines[1].bbox == (10, 1500, 80, 1560)
+
+
+def test_inside_bboxes_remain_reliable():
+    result = ocr.OcrPageResult(lines=(ocr.OcrLine("菜名", bbox=(10, 10, 100, 40)),))
+    assert ocr._mark_rotated_bboxes(result, 1706, 1280).bbox_reliable is True
 
 
 def test_fake_provider_parses_fixture():
