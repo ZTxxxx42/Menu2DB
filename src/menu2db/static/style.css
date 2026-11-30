@@ -1762,6 +1762,81 @@ body[data-page="review"] {
   background: var(--surface-2);
 }
 
+/* OCR 引擎弹窗：选项说明 + 连接字段 + 内联提示 */
+
+.ocr-settings-form { gap: 9px; }
+.ocr-option-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.ocr-option-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ocr-option-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ocr-option-desc { color: var(--ink-2); }
+.ocr-option-hint {
+  color: var(--ink-3);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.ocr-option-hint code,
+.ocr-callout code {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  color: var(--ink-2);
+}
+.ocr-option-desc[hidden],
+.ocr-option-hint[hidden] { display: none; }
+.ocr-fields { display: flex; flex-direction: column; gap: 9px; }
+.ocr-fields[hidden] { display: none; }
+.ocr-callout {
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ocr-callout[hidden] { display: none; }
+.ocr-callout.is-warn {
+  border-color: var(--warn-line);
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
+}
+.ocr-callout.is-error {
+  border-color: var(--danger-line);
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.ocr-callout.is-muted {
+  border-left-color: var(--accent-line);
+  background: var(--surface-2);
+  color: var(--ink-3);
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

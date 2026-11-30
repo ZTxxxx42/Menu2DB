@@ -591,6 +591,7 @@
     const bannerSettings = byId('banner-settings');
     const privacy = byId('privacy-note');
     const settingsButton = byId('model-settings');
+    const ocrSettingsButton = byId('ocr-settings');
 
     if (config) {
       const ocr = config.ocr || null;
@@ -602,7 +603,7 @@
       const structuredConfigured = current.configured != null
         ? Boolean(current.configured)
         : Boolean(config.vlm && config.vlm.configured);
-      const ocrModel = (ocr && (ocr.model || (ocr.mode === 'fake' ? 'Fake OCR' : ''))) || '本地 OCR';
+      const ocrModel = (ocr && (ocr.label || ocr.model || (ocr.mode === 'fake' ? 'Fake OCR' : ''))) || '本地 OCR';
       const llmModel = current.model || (config.vlm && config.vlm.model) ||
         current.provider || '文本模型';
       const currentPreset = presets.find((preset) => String(preset.id) === String(current.provider)) || null;
@@ -697,6 +698,11 @@
         settingsButton.title = `结构化模型：${llmModel}${structuredConfigured ? '' : '（未配置）'}` +
           `${supportsVision === false ? ' · 不支持图片直读' : ''} · 点击设置`;
       }
+      if (ocrSettingsButton) {
+        const ocrLabel = (ocr && ocr.label) || ocrModel;
+        ocrSettingsButton.title = `OCR 引擎：${ocrLabel}` +
+          `${ocrAvailable === false ? '（未就绪）' : ''} · 点击设置`;
+      }
 
       const limit = byId('upload-limit');
       if (limit) {
@@ -738,6 +744,7 @@
     if (chipText) chipText.textContent = '配置未知';
     if (chipDot) chipDot.className = 'dot dot-danger';
     if (chip) chip.title = '无法读取 /api/config';
+    if (ocrSettingsButton) ocrSettingsButton.title = 'OCR 引擎 · 无法读取当前配置，仍可打开设置';
     if (bannerSettings) bannerSettings.hidden = true;
     if (banner) {
       banner.hidden = false;
@@ -1089,6 +1096,394 @@
     return { root, save, providerSelect };
   }
 
+  /* --------------------------- OCR 引擎设置 --------------------------- */
+
+  const OCR_ENGINE_LOCAL = 'paddle_ppocr';
+  const OCR_ENGINE_UNSUPPORTED = 'paddle_vl';
+  const OCR_ENGINE_CUSTOM = 'custom_openai';
+  const OCR_KEY_OPTIONAL = new Set(['qwen3_vl', 'deepseek_ocr', OCR_ENGINE_CUSTOM]);
+
+  function setupOcrEngineButton() {
+    const button = byId('ocr-settings');
+    if (!button) return;
+    button.addEventListener('click', openOcrEngineSettings);
+  }
+
+  async function openOcrEngineSettings() {
+    const trigger = byId('ocr-settings');
+    if (trigger) trigger.disabled = true;
+    try {
+      const settings = await api('/api/settings/ocr');
+      const form = buildOcrEngineForm(settings);
+      openModal({
+        title: 'OCR 引擎',
+        body: form.root,
+        okText: '保存',
+        initialFocus: form.providerSelect,
+        onOk: form.save,
+      });
+      form.syncActions();
+    } catch (err) {
+      toast(err.message || '无法读取 OCR 引擎配置', 'error', 6000);
+    } finally {
+      if (trigger) trigger.disabled = false;
+    }
+  }
+
+  // 保存后兜底刷新顶部 OCR 状态，避免依赖 /api/config 是否已暴露新引擎名称。
+  function applyOcrHeaderStatus(settings) {
+    if (!settings || typeof settings !== 'object') return;
+    const label = settings.label || settings.model || settings.provider || 'OCR';
+    const available = settings.available !== false;
+    const status = byId('ocr-status');
+    const dot = byId('ocr-dot');
+    if (status) status.textContent = `${label} ${available ? '就绪' : '未就绪'}`;
+    if (dot) dot.className = `dot ${available ? 'dot-ok' : 'dot-danger'}`;
+    const button = byId('ocr-settings');
+    if (button) button.title = `OCR 引擎：${label}${available ? '' : '（未就绪）'} · 点击设置`;
+  }
+
+  function buildOcrEngineForm(settings) {
+    const data = settings && typeof settings === 'object' ? settings : {};
+    const options = (Array.isArray(data.options) ? data.options : [])
+      .filter((option) => option && option.id != null)
+      .map((option) => Object.assign({}, option, { id: String(option.id) }));
+    const savedProvider = data.provider == null ? '' : String(data.provider);
+    const root = make('div', 'settings-form ocr-settings-form');
+    let testing = false;
+    let testSeq = 0;
+
+    const currentLine = make('p', 'settings-current');
+    const currentLabel = data.label || savedProvider || '未配置';
+    const currentModel = data.model ? ` / ${data.model}` : '';
+    currentLine.append(document.createTextNode('当前：'));
+    currentLine.append(make('strong', null, `${currentLabel}${currentModel}`));
+    const stateBits = [data.available === false ? '未就绪' : '可用'];
+    if (data.api_key_set) stateBits.push('已保存密钥');
+    currentLine.append(document.createTextNode(` · ${stateBits.join(' · ')}`));
+    root.append(currentLine);
+
+    if (!options.length) {
+      root.append(make('p', 'ocr-callout is-error', '服务端未返回可用的 OCR 引擎，请检查后端配置。'));
+      return {
+        root,
+        providerSelect: null,
+        save: async () => { throw new Error('暂无可保存的 OCR 引擎'); },
+        syncActions: () => { if (modalState.ok) modalState.ok.disabled = true; },
+      };
+    }
+
+    function isLocal(option) { return Boolean(option) && option.id === OCR_ENGINE_LOCAL; }
+    function isUnsupported(option) { return Boolean(option) && option.id === OCR_ENGINE_UNSUPPORTED; }
+    function recommendedModel(option) {
+      const match = /ollama\s+pull\s+(\S+)/i.exec(String((option && option.hint) || ''));
+      return match ? match[1].replace(/[.,;，。；、)）]+$/, '') : '';
+    }
+
+    const providerSelect = make('select');
+    providerSelect.id = 'os-provider';
+    providerSelect.setAttribute('aria-label', 'OCR 引擎');
+    for (const option of options) {
+      const node = document.createElement('option');
+      node.value = option.id;
+      let suffix = '';
+      if (isUnsupported(option)) suffix = '（暂未适配）';
+      else if (option.available === false) suffix = '（未检测到）';
+      node.textContent = `${option.label || option.id}${suffix}`;
+      providerSelect.append(node);
+    }
+    providerSelect.value = options.some((option) => option.id === savedProvider)
+      ? savedProvider
+      : options[0].id;
+    const providerHint = make('span', 'field-hint', '选项来自服务端配置；切换后需保存才会生效。');
+    const providerField = make('label', 'field');
+    providerField.append(make('span', 'field-label', 'OCR 引擎'), providerSelect, providerHint);
+    root.append(providerField);
+
+    const optionCard = make('div', 'ocr-option-card');
+    const optionHead = make('div', 'ocr-option-head');
+    const optionTitle = make('strong');
+    const optionBadge = make('span', 'badge badge-pending');
+    optionHead.append(optionTitle, optionBadge);
+    const optionDesc = make('p', 'ocr-option-desc');
+    const optionHint = make('p', 'ocr-option-hint');
+    const optionNotice = make('p', 'ocr-callout');
+    optionNotice.hidden = true;
+    optionCard.append(optionHead, optionDesc, optionHint, optionNotice);
+    root.append(optionCard);
+
+    function labelledField(labelText, control, hintNode) {
+      const field = make('label', 'field');
+      field.append(make('span', 'field-label', labelText));
+      field.append(control);
+      if (hintNode) field.append(hintNode);
+      return field;
+    }
+
+    const fields = make('div', 'ocr-fields');
+
+    const baseInput = make('input');
+    baseInput.type = 'text';
+    baseInput.id = 'os-base-url';
+    baseInput.autocomplete = 'off';
+    baseInput.spellcheck = false;
+    baseInput.placeholder = 'https://api.example.com/v1';
+    const baseHint = make('span', 'field-hint', '');
+    fields.append(labelledField('Base URL', baseInput, baseHint));
+
+    const modelInput = make('input');
+    modelInput.type = 'text';
+    modelInput.id = 'os-model';
+    modelInput.autocomplete = 'off';
+    modelInput.spellcheck = false;
+    modelInput.placeholder = '例如 qwen3-vl:8b';
+    const modelHint = make('span', 'field-hint', '');
+    fields.append(labelledField('模型', modelInput, modelHint));
+
+    const keyInput = make('input');
+    keyInput.type = 'password';
+    keyInput.id = 'os-api-key';
+    keyInput.autocomplete = 'new-password';
+    keyInput.spellcheck = false;
+    keyInput.placeholder = '已保存则留空不修改';
+    const keyHint = make('span', 'field-hint', '');
+    fields.append(labelledField('API Key', keyInput, keyHint));
+
+    root.append(fields);
+
+    const testRow = make('div', 'settings-test-row');
+    const testButton = make('button', 'btn btn-secondary btn-sm', '测试连接');
+    testButton.type = 'button';
+    const testResult = make('span', 'settings-result', '');
+    testRow.append(testButton, testResult);
+    root.append(testRow);
+
+    const note = make('p', 'settings-note');
+    note.textContent = '密钥只保存在本机，不回显、不写入浏览器存储。保存后立即生效并刷新顶部状态，' +
+      '无需重启；识别任务进行中时需等待完成。';
+    root.append(note);
+
+    function selectedOption() {
+      return options.find((option) => option.id === providerSelect.value) || null;
+    }
+
+    function setResult(ok, message) {
+      testResult.className = 'settings-result' +
+        (ok === true ? ' is-ok' : ok === false ? ' is-error' : '');
+      testResult.textContent = message || '';
+    }
+
+    function setNotice(text, tone) {
+      optionNotice.className = 'ocr-callout' + (tone ? ` is-${tone}` : '');
+      optionNotice.textContent = text || '';
+      optionNotice.hidden = !text;
+    }
+
+    function appendHint(node, text) {
+      clear(node);
+      const match = /ollama\s+pull\s+\S+/i.exec(text);
+      if (!match) {
+        node.textContent = text;
+        return;
+      }
+      if (match.index > 0) node.append(document.createTextNode(text.slice(0, match.index)));
+      node.append(make('code', null, match[0]));
+      const tail = text.slice(match.index + match[0].length);
+      if (tail) node.append(document.createTextNode(tail));
+    }
+
+    function syncActions() {
+      const option = selectedOption();
+      const unsupported = isUnsupported(option);
+      if (modalState.ok && !modalState.busy) {
+        modalState.ok.disabled = !option || unsupported;
+        modalState.ok.title = unsupported ? '该 OCR 引擎暂未适配，无法保存' : '';
+      }
+      testButton.disabled = !option || unsupported || testing;
+      testButton.title = isLocal(option) ? '检查本地 OCR 环境' : '';
+    }
+
+    function updateProviderUI() {
+      const option = selectedOption();
+      if (!option) return;
+      const saved = option.id === savedProvider;
+      const local = isLocal(option);
+      const unsupported = isUnsupported(option);
+      const recModel = recommendedModel(option);
+
+      optionTitle.textContent = option.label || option.id;
+      if (unsupported) {
+        optionBadge.className = 'badge badge-error';
+        optionBadge.textContent = '暂未适配';
+      } else if (option.available === false) {
+        optionBadge.className = 'badge badge-ready';
+        optionBadge.textContent = '未检测到';
+      } else {
+        optionBadge.className = 'badge badge-ok';
+        optionBadge.textContent = '可用';
+      }
+
+      optionDesc.textContent = option.description || '';
+      optionDesc.hidden = !option.description;
+
+      clear(optionHint);
+      const hintText = String(option.hint || '').trim();
+      optionHint.hidden = !hintText;
+      if (hintText) appendHint(optionHint, hintText);
+
+      fields.hidden = local || unsupported;
+      baseInput.value = saved
+        ? (data.base_url || '')
+        : (recModel ? 'http://127.0.0.1:11434/v1' : '');
+      modelInput.value = saved ? (data.model || '') : recModel;
+      keyInput.value = '';
+      baseInput.placeholder = recModel ? 'http://127.0.0.1:11434/v1' : 'https://api.example.com/v1';
+      modelInput.placeholder = recModel ? `例如 ${recModel}` : '填写模型名称';
+
+      if (option.id === OCR_ENGINE_CUSTOM) {
+        baseHint.textContent = '必填。填写 OpenAI 兼容接口根地址，例如 https://api.example.com/v1。';
+      } else if (option.requires_base_url) {
+        baseHint.textContent = recModel
+          ? `必填。Ollama 默认地址通常为 http://127.0.0.1:11434/v1。`
+          : '必填。填写服务端接口根地址。';
+      } else {
+        baseHint.textContent = recModel
+          ? 'Ollama 默认地址通常为 http://127.0.0.1:11434/v1；留空则使用服务端默认值。'
+          : '按服务要求填写；留空则使用服务端默认值。';
+      }
+
+      if (option.id === OCR_ENGINE_CUSTOM) {
+        modelHint.textContent = '必填。填写服务端实际提供的模型名称。';
+      } else if (recModel) {
+        modelHint.textContent = `先执行 ollama pull ${recModel} 下载模型，再填写对应模型名。`;
+      } else {
+        modelHint.textContent = '填写要调用的模型名称。';
+      }
+
+      if (saved && data.api_key_set) {
+        keyHint.textContent = '已保存密钥；留空表示保持不变。';
+      } else if (option.requires_key && !OCR_KEY_OPTIONAL.has(option.id)) {
+        keyHint.textContent = '该引擎要求填写 API Key。';
+      } else {
+        keyHint.textContent = '可选；本地服务通常无需 API Key。';
+      }
+
+      if (local) {
+        setNotice('使用本地 PP-OCRv6，无需连接参数。', 'muted');
+      } else if (unsupported) {
+        setNotice('视觉版 PaddleOCR-VL 暂未适配，暂不支持在此切换。模型下载约 1.9GB。', 'error');
+      } else if (option.available === false) {
+        let text = '未检测到可用的运行环境；仍可先保存配置。';
+        if (recModel) text += ` 使用前请先安装 Ollama 并执行 ollama pull ${recModel}。`;
+        else text += ' 使用前请先安装所需运行环境。';
+        setNotice(text, 'warn');
+      } else {
+        setNotice('', '');
+      }
+
+      testSeq += 1;
+      testing = false;
+      testButton.textContent = '测试连接';
+      setResult(null, '');
+      syncActions();
+    }
+
+    function collect(option) {
+      if (!option) throw new Error('请选择 OCR 引擎');
+      if (isUnsupported(option)) throw new Error('该 OCR 引擎暂未适配，暂不支持保存');
+      const payload = { provider: option.id };
+      if (isLocal(option)) return payload;
+      const baseUrl = baseInput.value.trim();
+      const model = modelInput.value.trim();
+      const apiKey = keyInput.value.trim();
+      if (option.id === OCR_ENGINE_CUSTOM && !model) throw new Error('请填写模型名称');
+      if ((option.requires_base_url || option.id === OCR_ENGINE_CUSTOM) && !baseUrl) {
+        throw new Error('请填写 Base URL');
+      }
+      const saved = option.id === savedProvider;
+      if (option.requires_key && !OCR_KEY_OPTIONAL.has(option.id) &&
+          !apiKey && !(saved && data.api_key_set)) {
+        throw new Error('请填写 API Key');
+      }
+      if (baseUrl) payload.base_url = baseUrl;
+      if (model) payload.model = model;
+      if (apiKey) payload.api_key = apiKey;
+      return payload;
+    }
+
+    providerSelect.addEventListener('change', updateProviderUI);
+
+    for (const control of [baseInput, modelInput, keyInput]) {
+      control.addEventListener('input', () => setResult(null, ''));
+    }
+
+    testButton.addEventListener('click', async () => {
+      const option = selectedOption();
+      if (!option || isUnsupported(option)) return;
+      let payload;
+      try {
+        payload = collect(option);
+      } catch (err) {
+        setResult(false, err.message);
+        return;
+      }
+      const seq = ++testSeq;
+      testing = true;
+      testButton.disabled = true;
+      testButton.textContent = '测试中…';
+      setResult(null, isLocal(option) ? '正在检查本地环境…' : '正在连接…');
+      try {
+        const response = await api('/api/settings/ocr/test', { method: 'POST', body: payload });
+        if (seq !== testSeq || !testButton.isConnected) return;
+        const failed = Boolean(response && (response.ok === false || response.success === false));
+        const message = response && (response.message || response.detail);
+        setResult(!failed, message || (failed ? '连接失败' : '连接成功'));
+      } catch (err) {
+        if (seq !== testSeq || !testButton.isConnected) return;
+        setResult(false, (err && err.message) || '连接失败');
+      } finally {
+        if (seq !== testSeq) return;
+        testing = false;
+        if (testButton.isConnected) {
+          testButton.textContent = '测试连接';
+          syncActions();
+        }
+      }
+    });
+
+    async function save() {
+      const option = selectedOption();
+      const payload = collect(option);
+      try {
+        await api('/api/settings/ocr', { method: 'PUT', body: payload });
+      } catch (err) {
+        if (err && err.code === 'ocr_settings_busy') {
+          throw new Error('识别任务仍在运行，请等待完成后再切换 OCR 引擎。');
+        }
+        throw err;
+      }
+      let refreshFailed = false;
+      try {
+        await refreshConfigUI();
+      } catch (err) {
+        refreshFailed = true;
+      }
+      try {
+        applyOcrHeaderStatus(await api('/api/settings/ocr'));
+      } catch (err) { /* /api/config 已刷新顶部状态，这里仅为兜底 */ }
+      toast(
+        refreshFailed
+          ? 'OCR 设置已保存，但顶部状态刷新失败，请刷新页面。'
+          : `OCR 引擎已保存：${(option && option.label) || payload.provider}`,
+        refreshFailed ? 'warn' : 'ok'
+      );
+    }
+
+    updateProviderUI();
+
+    return { root, providerSelect, save, syncActions };
+  }
+
   /* =========================================================
    * 上传页
    * ========================================================= */
@@ -1130,6 +1525,7 @@
 
     setupModal();
     setupModelSettingsButton();
+    setupOcrEngineButton();
     onConfigChange(() => {
       renderUploadModes();
       applyAutoRecognizeState();
