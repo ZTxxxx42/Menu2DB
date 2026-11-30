@@ -1374,7 +1374,7 @@
 
       if (option.id === OCR_ENGINE_VL) {
         if (option.available === false) {
-          setNotice('本机尚未检测到可用的 PaddleOCR-VL 运行环境；仍可先保存配置，首次运行会下载模型。', 'warn');
+          setNotice('PaddleOCR-VL-1.6 模型尚未下载（约 1.9GB）。保存配置不会自动下载；请先手动下载到 OCR_CACHE_HOME 后再使用。', 'warn');
         } else {
           setNotice('', '');
         }

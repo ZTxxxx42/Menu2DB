@@ -59,7 +59,7 @@ OCR_PROVIDER_OPTIONS: dict[str, OcrProviderOption] = {
         label="PaddleOCR-VL-1.6（本地）",
         description="文档视觉大模型，复杂版面与表格更稳",
         default_model=PADDLE_VL_MODEL,
-        hint="首次使用下载约 1.9GB 模型到 OCR_CACHE_HOME；CPU 较慢，GPU 更快",
+        hint="需先把约 1.9GB 模型下载到 OCR_CACHE_HOME；CPU 较慢，GPU 更快",
     ),
     "qwen3_vl": OcrProviderOption(
         id="qwen3_vl",
@@ -381,12 +381,20 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
     }
 
 
-def _effective_available(effective: EffectiveOcr, settings: Settings) -> bool:
-    from .ocr import paddle_ocr_available
+def _local_mcp_available(provider: str, settings: Settings) -> bool:
+    """本地 MCP 类引擎是否"现在就能用"：运行环境 + VL 模型权重都要就绪。"""
+    from .ocr import paddle_ocr_available, paddle_vl_model_cached
 
+    if settings.ocr_mode == "fake":
+        return True
+    if not paddle_ocr_available(settings):
+        return False
+    return provider != "paddle_vl" or paddle_vl_model_cached(settings)
+
+
+def _effective_available(effective: EffectiveOcr, settings: Settings) -> bool:
     if effective.provider in ("paddle_ppocr", "paddle_vl"):
-        # fake 模式用 FakeOcrProvider 顶替本地 MCP，保持既有测试语义。
-        return True if settings.ocr_mode == "fake" else paddle_ocr_available(settings)
+        return _local_mcp_available(effective.provider, settings)
     if not effective.configured:
         return False
     if effective.provider in ("qwen3_vl", "deepseek_ocr"):
@@ -406,10 +414,8 @@ def _base_for_option(
 def _public_option(
     option: OcrProviderOption, settings: Settings, effective: EffectiveOcr
 ) -> dict[str, Any]:
-    from .ocr import paddle_ocr_available
-
     if option.id in ("paddle_ppocr", "paddle_vl"):
-        available = True if settings.ocr_mode == "fake" else paddle_ocr_available(settings)
+        available = _local_mcp_available(option.id, settings)
     elif option.id == "custom_openai":
         available = effective.provider == option.id and effective.configured
     else:
@@ -512,14 +518,17 @@ def test_ocr(
                 "ok": False,
                 "message": "本地 OCR 不可用：请检查 OCR_MODE、OCR_PYTHON 配置与 paddleocr-mcp 安装",
             }
-        if paddle_vl_model_cached(settings):
+        if not paddle_vl_model_cached(settings):
             return {
-                "ok": True,
-                "message": "PaddleOCR-VL-1.6 本地 OCR 已可用（模型已缓存）",
+                "ok": False,
+                "message": (
+                    "PaddleOCR-VL-1.6 模型尚未下载（约 1.9GB）：请先下载到 "
+                    "OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6 后再使用"
+                ),
             }
         return {
             "ok": True,
-            "message": "PaddleOCR-VL-1.6 本地 OCR 已可用；首次识别会下载约 1.9GB 模型",
+            "message": "PaddleOCR-VL-1.6 本地 OCR 已可用（模型已缓存）",
         }
     if not effective.base_url:
         return {"ok": False, "message": "请填写 Base URL"}

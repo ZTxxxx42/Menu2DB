@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import httpx
+import pytest
 from PIL import Image
 
 from menu2db import ocr, ocr_settings
@@ -19,6 +21,7 @@ def _settings(tmp_path, **overrides):
         "data_dir": tmp_path,
         "ocr_mode": "mcp",
         "llm_provider": "fake",
+        "ocr_cache_home": str(tmp_path / "models"),
     }
     values.update(overrides)
     return Settings(**values)
@@ -43,7 +46,7 @@ def test_public_ocr_settings_lists_engines_without_key(tmp_path):
     assert data["api_key_set"] is False
     assert "api_key" not in data
     paddle_vl = next(option for option in data["options"] if option["id"] == "paddle_vl")
-    assert paddle_vl["available"] is True
+    assert paddle_vl["available"] is False
     assert "1.9GB" in paddle_vl["hint"]
     custom = next(option for option in data["options"] if option["id"] == "custom_openai")
     assert custom["requires_key"] is False
@@ -125,8 +128,31 @@ def test_custom_ocr_endpoint_test(tmp_path, monkeypatch):
     assert result["ok"] is True
 
 
-def test_paddle_vl_is_available_when_mcp_installed(tmp_path):
+def test_paddle_vl_requires_cached_model(tmp_path):
     settings = _settings(tmp_path)
     result = ocr_settings.test_ocr(settings, provider="paddle_vl")
-    assert result["ok"] is True
-    assert "PaddleOCR-VL" in str(result["message"])
+    assert result["ok"] is False
+    assert "尚未下载" in str(result["message"])
+
+
+def test_paddle_vl_available_when_model_cached(tmp_path):
+    settings = _settings(tmp_path)
+    model_dir = (
+        Path(settings.ocr_cache_home) / "official_models" / ocr.PADDLE_VL_MODEL
+    )
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.safetensors").write_bytes(b"x")
+
+    data = ocr_settings.public_ocr_settings(settings)
+    paddle_vl = next(option for option in data["options"] if option["id"] == "paddle_vl")
+    assert paddle_vl["available"] is True
+    assert ocr_settings.test_ocr(settings, provider="paddle_vl")["ok"] is True
+
+
+def test_get_ocr_provider_rejects_uncached_vl(tmp_path):
+    settings = _settings(tmp_path)
+    ocr_settings.save_ocr_settings(provider="paddle_vl", settings=settings)
+    with pytest.raises(ocr.OcrError) as exc_info:
+        ocr.get_ocr_provider(settings)
+    assert exc_info.value.code == "ocr_unavailable"
+    assert "模型未下载" in exc_info.value.message

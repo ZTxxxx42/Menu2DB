@@ -716,6 +716,13 @@ def get_ocr_provider(settings: Settings | None = None) -> OcrProvider:
             settings.model_copy(update={"ocr_model": effective.model})
         )
     if effective.provider == "paddle_vl":
+        # 不在识别时静默下载 1.9GB 权重：模型未就绪就直接提示，避免意外占用带宽/磁盘。
+        if not paddle_vl_model_cached(settings):
+            raise OcrError(
+                "ocr_unavailable",
+                "PaddleOCR-VL-1.6 模型未下载：请先下载到 "
+                f"{paddle_vl_cache_dir(settings)}（约 1.9GB）",
+            )
         # VL 模型名固定为 PaddleOCR-VL-1.6，由 MCP 工具 paddleocr_vl 承担识别。
         return PaddleOcrMcpClient(
             settings.model_copy(update={"ocr_model": PADDLE_VL_MODEL})
