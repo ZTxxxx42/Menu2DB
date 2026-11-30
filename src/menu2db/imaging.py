@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -184,9 +183,18 @@ def batch_dir(data_dir: str | Path, batch_id: int) -> Path:
 
 
 def remove_batch_dir(data_dir: str | Path, batch_id: int) -> None:
+    """把批次目录移入 trash；不在请求线程里递归删除文件。
+
+    Windows 上递归删除大量压缩图片偶尔会触发底层驱动/杀软问题，
+    连宿主 Python 进程都会被终止。改名是原子的，服务可继续运行。
+    """
     directory = batch_dir(data_dir, batch_id)
+    if not directory.exists():
+        return
+    trash = Path(data_dir) / "trash"
     try:
-        shutil.rmtree(directory, ignore_errors=True)
+        trash.mkdir(parents=True, exist_ok=True)
+        directory.replace(trash / f"{batch_id}-{uuid4().hex}")
     except OSError:
         logger.warning("清理批次目录失败：%s", directory, exc_info=True)
 

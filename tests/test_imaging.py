@@ -130,4 +130,5 @@ def test_batch_dir_remove(tmp_path):
     (directory / "a.png").write_bytes(b"x")
     imaging.remove_batch_dir(tmp_path, 42)
     assert not directory.exists()
+    assert len(list((tmp_path / "trash").iterdir())) == 1
     imaging.remove_batch_dir(tmp_path, 99)  # 不存在也不抛错
