@@ -384,3 +384,26 @@ def test_fake_structurer_errors(tmp_path):
 def test_test_llm_fake_ok(tmp_path):
     settings = _settings(tmp_path, llm_provider="fake")
     assert llm.test_llm(settings) == {"ok": True, "message": "Fake 模式可用（未发起网络请求）"}
+
+
+def test_test_llm_json_mode_probe_contains_json_and_allows_reasoning(tmp_path, monkeypatch):
+    captured = {}
+
+    def handler(request):
+        body = json.loads(request.content)
+        captured["body"] = body
+        prompt_text = " ".join(
+            str(message.get("content", "")) for message in body["messages"]
+        ).lower()
+        if body.get("response_format") == {"type": "json_object"} and "json" not in prompt_text:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "Prompt must contain the word 'json'"}},
+            )
+        return _openai_response('{"ok": true}')
+
+    _install_mock(monkeypatch, handler)
+    result = llm.test_llm(_settings(tmp_path))
+    assert result["ok"] is True, result
+    assert captured["body"]["response_format"] == {"type": "json_object"}
+    assert captured["body"]["max_tokens"] >= 512
