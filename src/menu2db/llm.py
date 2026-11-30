@@ -69,7 +69,7 @@ LLM_PRESETS: dict[str, LLMPreset] = {
         "通义千问",
         PROTOCOL_OPENAI,
         "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        ("qwen4-max", "qwen3.7-plus", "qwen3.8-flash"),
+        ("qwen4-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3.5-ocr"),
         True,
         supports_vision=True,
         vision_models=("qwen4-max", "qwen3.7-plus", "qwen3.8-omni-flash"),
