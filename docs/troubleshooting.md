@@ -262,13 +262,15 @@ LLM_MODEL=deepseek-flash
 
 ## 4. 数据库
 
-### 4.1 连接串
+### 4.1 配置来源
 
-| 数据库 | `DATABASE_URL` 示例 | 说明 |
-|---|---|---|
-| SQLite（默认） | `sqlite:///data/menu2db.db` | 相对路径相对于启动进程的工作目录；目录会自动创建 |
-| MySQL / MariaDB | `mysql+pymysql://user:pass@127.0.0.1:3306/menu2db?charset=utf8mb4` | 使用 `pymysql` 驱动，已随项目安装 |
-| PostgreSQL | `postgresql+psycopg://user:pass@127.0.0.1:5432/menu2db` | 使用 `psycopg` 驱动，已随项目安装 |
+推荐在网页「数据库设置」选择 SQLite / MySQL / PostgreSQL 并填写连接信息，保存后自动迁移现有数据。`.env` 的 `DATABASE_URL` 只作为首次启动默认值；网页保存的 `data/db_settings.json` 优先。
+
+| 数据库 | 说明 |
+|---|---|
+| SQLite（默认） | 固定 `data/menu2db.db`；.db 可直接交付 |
+| MySQL / MariaDB | 使用 `pymysql` 驱动，已随项目安装 |
+| PostgreSQL | 使用 `psycopg` 驱动，已随项目安装 |
 
 SQLite 连接会启用 `WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_timeout=5000`。
 
@@ -276,7 +278,7 @@ SQLite 连接会启用 `WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_
 
 - 应用启动时执行 `create_all`，只创建缺失的表；MySQL / PostgreSQL 需要先手动创建数据库和账号（SQLite 文件会按路径自动创建）。
 - 启动时还会执行有限的旧库兼容：为已有表补 `pages.raw_ocr`、`pages.raw_secondary`、`pages.extract_mode`、`batches.extract_mode` 四列。
-- 数据库 URL 无效或服务不可达时，应用在启动阶段就会失败；先看启动终端中的 SQLAlchemy 异常。
+- 保存的数据库配置不可达时，启动会回退 `.env` 配置并记录警告，避免服务无法启动。
 
 ### 4.3 常见错误
 
@@ -289,14 +291,22 @@ SQLite 连接会启用 `WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_
 | 连接被拒绝 / 无法连接 | 主机、端口、服务未启动、防火墙 | 确认数据库服务与端口；检查连接串 |
 | `No module named 'pymysql'` / `'psycopg'` | 依赖未安装或环境不一致 | 在项目环境执行 `uv sync` |
 
-### 4.4 没有迁移框架
+### 4.4 网页切换数据库
+
+- 目标库必须为空（应用五张表行数全为 0）；非空返回 409 `database_not_empty`。
+- 有识别/结构化任务时返回 409 `database_busy`。
+- 切换前自动备份到 `data/backups/*.db`；迁移校验行数一致后才切换。
+- 切换完成无需重启；无论当前后端，均可「下载当前 .db」。
+- 密码留空表示沿用已保存密码；切换数据库类型时需要重新填写。
+
+### 4.5 没有迁移框架
 
 项目没有 Alembic 等迁移工具：
 
 - `create_all` 不会修改已有表的列类型，也不会删除列；除上述四个兼容列外，结构变更需要手工迁移。
-- 切换 `DATABASE_URL` 不会迁移旧数据。
-- 已确认批次可以导出 CSV / JSON / XLSX，但当前没有导入接口；需要迁移时请使用数据库自带工具，或自行按导出结果导入。
-- 备份 SQLite 时建议先停止服务，连同 `-wal` / `-shm` 文件一起备份。
+- 网页切换会自动迁移数据，但目标库必须为空；不支持把现有数据合并进非空库。
+- 已确认批次可以导出 CSV / JSON / XLSX，也可以下载完整 `.db` 快照。
+- 手工备份 SQLite 时建议先停止服务，连同 `-wal` / `-shm` 文件一起备份。
 
 ## 5. 隐私与安全
 

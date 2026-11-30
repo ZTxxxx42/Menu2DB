@@ -35,6 +35,10 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 | GET | `/api/config` | — | `{llm:{current:{provider,model,base_url,protocol,configured},presets:[{id,label,protocol,base_url,models,requires_key,configured}]}, vlm:current, ocr:{mode,model,models:[{id,label,description}],available}, limits:{...}}`（绝不返回 key） |
 | PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?, ocr_model?}`（api_key 空=保留原值；ocr_model 省略=保留当前 OCR 模型） | `{llm:{current,presets}, ocr:{model,models,...}}`，脱敏 |
 | POST | `/api/settings/llm/test` | 可选 `{provider, model, base_url?, api_key?}`（不传则测已保存配置） | `{ok, message}`（失败也返回 200） |
+| GET | `/api/settings/database` | — | `{backend,current,sqlite_path,host,port,database,username,password_set,backends,table_counts}`（绝不返回密码） |
+| POST | `/api/settings/database/test` | `{backend,host?,port?,database?,username?,password?}` | `{ok,message}`（连接失败也返回 200） |
+| PUT | `/api/settings/database` | `{backend,host?,port?,database?,username?,password?,migrate:true}` | `{ok,database,migrated,backup}`；活动任务 409 `database_busy`；目标非空 409 `database_not_empty` |
+| GET | `/api/database/export.db` | — | 当前数据库的 SQLite `.db` 快照下载 |
 | POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
 | GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |
@@ -62,7 +66,8 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 - `PUT /api/settings/llm` 仍接受可选的 `ocr_model`，但当前只允许 `PP-OCRv6`；不传表示保留当前值。
 
 - 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
-- 数据库：SQLite / MySQL / PostgreSQL，通过 `DATABASE_URL` 切换；不使用 MongoDB。
+- `GET /api/settings/database` 绝不返回密码；`PUT` 切换前会把当前数据备份为 `data/backups/*.db`，目标库必须为空，迁移成功后运行时切换。`GET /api/database/export.db` 返回当前后端的 SQLite 快照，文件名形如 `menu2db-YYYYMMDD-HHMMSS.db`。
+- 数据库：SQLite / MySQL / PostgreSQL，通过网页设置切换；`.env` 的 `DATABASE_URL` 只作为首次默认值；不使用 MongoDB。
 
 - 上传按内容嗅探类型（PNG/JPEG/WebP/PDF），PDF 每页渲染成一张图；单文件 ≤ `max_upload_mb`，PDF ≤ `max_pdf_pages`。
 - 识别为后台线程池任务（`VLM_CONCURRENCY`），前端每 1.5s 轮询 `/api/batches/{id}` 的 `job` 与 `pages[].status`。

@@ -44,15 +44,21 @@
 
 ## 数据库支持
 
-通过 `DATABASE_URL` 切换，表结构自动创建（SQLAlchemy 通用模型）：
+默认 SQLite，也可以在网页「数据库设置」中切换 MySQL / PostgreSQL，无需修改 `.env`：
 
-| 数据库 | 示例 |
+- 目标库必须为空；切换前会先把当前数据备份为 `data/backups/*.db`
+- 确认后自动迁移全部批次与价目数据，迁移校验通过才切换运行时连接
+- 有识别/结构化任务运行中时返回 409，需等待完成
+- 切换配置保存在本机 `data/db_settings.json`（含密码，已在 `.gitignore` 中）
+- 无论当前用哪种数据库，都可以「下载当前 .db」得到 SQLite 快照；SQLite 的 `.db` 文件是最终交付格式
+
+| 数据库 | 说明 |
 |---|---|
-| SQLite（默认） | `sqlite:///data/menu2db.db` |
-| MySQL / MariaDB | `mysql+pymysql://user:pass@127.0.0.1:3306/menu2db?charset=utf8mb4` |
-| PostgreSQL | `postgresql+psycopg://user:pass@127.0.0.1:5432/menu2db` |
+| SQLite（默认） | `data/menu2db.db` |
+| MySQL / MariaDB | 网页填写主机、端口、库名、用户名、密码 |
+| PostgreSQL | 网页填写主机、端口、库名、用户名、密码 |
 
-驱动（pymysql、psycopg）已随项目安装。切换数据库不会自动迁移旧数据；如需迁移请先导出，再用数据库工具导入（当前没有内置导入接口）。
+驱动（pymysql、psycopg）已随项目安装。`.env` 的 `DATABASE_URL` 只作为首次启动默认值，网页保存的配置优先。
 
 ## 环境要求
 

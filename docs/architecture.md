@@ -217,13 +217,15 @@ erDiagram
 
 **边界**：模型值必须通过白名单规范化，不能直接把任意字符串交给 OCR 子进程。PP-StructureV3、PaddleOCR-VL 等其他模型尚未开放。
 
-### 5.6 SQLAlchemy 通用模型，只支持关系型数据库
+### 5.6 SQLAlchemy 通用模型，前端切换数据库
 
-**决策**：用 SQLAlchemy 2.x 同步 ORM，通过 `DATABASE_URL` 切换 SQLite / MySQL / PostgreSQL；核心字段通用，行业差异放入 `extra` JSON。
+**决策**：用 SQLAlchemy 2.x 同步 ORM，默认 SQLite，可在网页「数据库设置」切换 SQLite / MySQL / PostgreSQL；核心字段通用，行业差异放入 `extra` JSON。运行时引擎与会话工厂通过代理对象原子替换，已导入的 `SessionLocal` 继续指向新连接。
 
-**理由**：批次、页面、草稿、正式数据天然是关系模型，需要外键级联与事务；SQLite 零配置适合本地单机，MySQL/PostgreSQL 便于多人或长期保存。`extra` 避免为每个行业写死字段。
+**理由**：批次、页面、草稿、正式数据天然是关系模型，需要外键级联与事务；SQLite 零配置适合本地单机，MySQL/PostgreSQL 便于多人或长期保存。前端切换避免用户修改 `.env`。
 
-**边界**：明确不支持 MongoDB 等非关系型数据库；没有 Alembic 等迁移框架，`create_all` 只建缺失的表，启动时仅补 `pages.raw_ocr`、`pages.raw_secondary`、`pages.extract_mode`、`batches.extract_mode` 四列。切换数据库不会迁移旧数据，需要自行导出并导入（当前没有导入接口）。
+**迁移规则**：目标库五张业务表必须为空；切换前把当前数据导出为 `data/backups/*.db`，按外键顺序迁移并校验五表行数一致，成功后原子切换并持久化 `data/db_settings.json`。PostgreSQL 迁移后重置 id 序列。任一失败都不切换当前连接。`GET /api/database/export.db` 可随时从当前后端导出 SQLite 快照。
+
+**边界**：明确不支持 MongoDB 等非关系型数据库；没有 Alembic，`create_all` 只建缺失的表。目标库非空时拒绝覆盖；超大库迁移期间会持有写入锁。
 
 ### 5.7 原始输出留档
 
