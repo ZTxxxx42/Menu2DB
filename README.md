@@ -15,7 +15,7 @@
 | `vlm` | 图片直接交给视觉模型 | 复杂版式、合并单元格、图文混排、手写 | 是 |
 | `dual` | 两路都跑，逐行比对名称与价格，冲突标警告 | 高价值价目表，成本约 2 倍 | 是（仅 VLM 那路） |
 
-- 本地 OCR 使用 PaddlePaddle 官方 MCP 服务器（`paddleocr-mcp`，PP-OCRv6），输出文本、置信度与坐标。
+- 本地 OCR 使用 PaddlePaddle 官方 MCP 服务器（`paddleocr-mcp`），输出文本、置信度与坐标；模型可在网页「模型设置」中选择。
 - `vlm` / `dual` 需要当前结构化模型支持图片输入（如 `deepseek-flash`、Qwen-VL、GLM-4V、GPT、Claude 等），界面会标注能力并禁用不支持的选项。
 - 支持「仅重新结构化」：换模型时复用已存 OCR 结果，不重新识别图片。
 
@@ -38,6 +38,14 @@
 - 支持「测试连接」；`custom` 可接任意 OpenAI 兼容网关
 
 `.env` 中的 `LLM_*` 是默认值；网页设置优先。
+
+同一弹窗的「本地 OCR 模型」提供：
+
+- `PP-OCRv6`（默认推荐）
+- `PP-OCRv5`
+- `PP-OCRv5-latin`（仅拉丁文字，不适合中文价目表）
+
+网页保存的 OCR 模型优先于 `.env` 的 `OCR_MODEL`；保存后立即关闭旧 OCR 会话，下次识别按新模型重建，无需重启。存在活动识别或结构化任务时，切换会返回 HTTP 409，请等待任务完成后再保存。PP-StructureV3 与 PaddleOCR-VL 尚未适配，不在可选项中。
 
 ## 数据库支持
 
@@ -74,7 +82,7 @@ uv run --extra ocr menu2db
 # 打开 http://127.0.0.1:8000
 ```
 
-首次 OCR 会自动下载 PP-OCRv6 模型到 `OCR_CACHE_HOME`。
+首次使用某个 OCR 模型会自动将其下载到 `OCR_CACHE_HOME`。
 
 ## 配置项
 
@@ -86,7 +94,7 @@ uv run --extra ocr menu2db
 | `LLM_API_KEY` / `LLM_MODEL` | 默认模型服务的密钥与模型（默认 DeepSeek `deepseek-flash`；网页设置优先） |
 | `OCR_MODE` | `mcp`（真实）或 `fake`（演示/测试） |
 | `OCR_PYTHON` | OCR 解释器路径；**留空 = 主环境 `sys.executable`（推荐）** |
-| `OCR_MODEL` | `PP-OCRv6` / `PP-OCRv5` |
+| `OCR_MODEL` | 默认 OCR 模型：`PP-OCRv6` / `PP-OCRv5` / `PP-OCRv5-latin`（网页设置优先） |
 | `OCR_CACHE_HOME` | Paddle 模型缓存目录（必须是 ASCII 路径） |
 | `OCR_DISABLE_MKLDNN` | 是否关闭 oneDNN（默认 true） |
 | `RECOGNITION_MODE` | `background` / `inline`（测试） |

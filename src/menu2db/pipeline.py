@@ -191,6 +191,14 @@ class JobRegistry:
             job = self._jobs.get(batch_id)
             return bool(job and job.status in ("queued", "running"))
 
+    @contextmanager
+    def idle_guard(self) -> Iterator[bool]:
+        """持有注册表锁返回当前是否空闲，防止检查与切换之间启动新任务。"""
+        with self._lock:
+            yield not any(
+                job.status in ("queued", "running") for job in self._jobs.values()
+            )
+
     def discard(self, batch_id: int) -> None:
         with self._lock:
             self._jobs.pop(batch_id, None)
@@ -238,23 +246,33 @@ def _get_ocr_provider(settings: Settings) -> ocr.OcrProvider:
     global _ocr_provider
     with _ocr_provider_lock:
         if _ocr_provider is None:
-            _ocr_provider = ocr.get_ocr_provider(settings)
+            effective_settings = settings.model_copy(
+                update={"ocr_model": llm.get_ocr_model(settings)}
+            )
+            _ocr_provider = ocr.get_ocr_provider(effective_settings)
         return _ocr_provider
 
 
+def reset_ocr_provider() -> None:
+    """关闭并清空常驻 OCR Provider；下次识别按最新设置惰性创建。"""
+    global _ocr_provider
+    with _ocr_provider_lock:
+        provider = _ocr_provider
+        _ocr_provider = None
+        if provider is not None:
+            try:
+                provider.close()
+            except Exception:
+                logger.warning("关闭 OCR 会话失败", exc_info=True)
+
+
 def shutdown() -> None:
-    global _executor, _ocr_provider
+    global _executor
     with _executor_lock:
         if _executor is not None:
             _executor.shutdown(wait=False, cancel_futures=True)
             _executor = None
-    with _ocr_provider_lock:
-        if _ocr_provider is not None:
-            try:
-                _ocr_provider.close()
-            except Exception:
-                logger.warning("关闭 OCR 会话失败", exc_info=True)
-            _ocr_provider = None
+    reset_ocr_provider()
 
 
 def recover_interrupted_batches() -> int:

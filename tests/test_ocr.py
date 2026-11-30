@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from menu2db import ocr
 from menu2db.config import Settings
 from menu2db.ocr import (
     FakeOcrProvider,
@@ -17,6 +18,35 @@ from menu2db.ocr import (
     parse_ocr_payload,
     parse_ocr_texts,
 )
+
+
+def test_ocr_model_catalog():
+    options = list(ocr.OCR_MODEL_OPTIONS)
+    assert [option["id"] for option in options] == ["PP-OCRv6", "PP-OCRv5", "PP-OCRv5-latin"]
+    assert all(option["label"] and option["description"] for option in options)
+    latin = next(option for option in options if option["id"] == "PP-OCRv5-latin")
+    assert "不适合中文" in latin["description"]
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("PP-OCRv6", "PP-OCRv6"),
+        (" PP-OCRv5 ", "PP-OCRv5"),
+        ("PP-OCRv5-latin", "PP-OCRv5-latin"),
+    ],
+)
+def test_normalize_ocr_model_accepts_whitelist(value, expected):
+    assert ocr.normalize_ocr_model(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", " ", "PP-OCRv4", "pp-ocrv5", "PP-StructureV3", "PaddleOCR-VL", 42],
+)
+def test_normalize_ocr_model_rejects_invalid_values(value):
+    with pytest.raises(ValueError):
+        ocr.normalize_ocr_model(value)
 
 
 def test_fake_provider_parses_fixture():

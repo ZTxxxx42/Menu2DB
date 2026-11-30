@@ -412,6 +412,7 @@ class LLMSettingsUpdate(BaseModel):
     model: str = Field(min_length=1, max_length=100)
     base_url: str | None = Field(default=None, max_length=300)
     api_key: str | None = Field(default=None, max_length=500)
+    ocr_model: str | None = Field(default=None, max_length=40)
 
 
 class LLMTestRequest(BaseModel):

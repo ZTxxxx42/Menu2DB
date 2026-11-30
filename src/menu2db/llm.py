@@ -23,8 +23,8 @@ import httpx
 from pydantic import ValidationError
 
 from . import prompts
-from .config import Settings, get_settings
-from .ocr import OcrPageResult
+from .config import DEFAULT_OCR_MODEL, Settings, get_settings
+from .ocr import OcrPageResult, normalize_ocr_model
 from .schemas import ExtractionPage
 
 logger = logging.getLogger(__name__)
@@ -194,6 +194,31 @@ def _read_settings_file(settings: Settings) -> dict[str, object] | None:
     return data if isinstance(data, dict) else None
 
 
+def _env_ocr_model(settings: Settings) -> str:
+    try:
+        return normalize_ocr_model(settings.ocr_model)
+    except ValueError:
+        logger.warning("OCR_MODEL 配置无效，回退默认模型 %s", DEFAULT_OCR_MODEL)
+        return DEFAULT_OCR_MODEL
+
+
+def _ocr_model_from_data(data: dict[str, object] | None, settings: Settings) -> str:
+    if data and data.get("ocr_model") is not None:
+        try:
+            return normalize_ocr_model(data.get("ocr_model"))
+        except ValueError:
+            logger.warning("llm_settings.json 的 ocr_model 无效，回退 .env 配置")
+    return _env_ocr_model(settings)
+
+
+def get_ocr_model(settings: Settings | None = None) -> str:
+    """有效 OCR 模型：本机设置文件优先，其次 .env，最后默认值。"""
+    settings = settings or get_settings()
+    with _settings_lock:
+        data = _read_settings_file(settings)
+    return _ocr_model_from_data(data, settings)
+
+
 def get_llm_settings(settings: Settings | None = None) -> LLMSettings:
     """运行时设置优先，缺失/损坏时回退 .env；密钥优先设置文件，其次环境变量。"""
     settings = settings or get_settings()
@@ -230,9 +255,10 @@ def save_llm_settings(
     model: str,
     base_url: str | None = None,
     api_key: str | None = None,
+    ocr_model: str | None = None,
     settings: Settings | None = None,
 ) -> LLMSettings:
-    """保存运行时设置；api_key 缺省或空字符串表示保留原值。"""
+    """保存运行时设置；api_key 缺省或空字符串、ocr_model 缺省时保留原值。"""
     settings = settings or get_settings()
     normalized = _normalize_provider(provider)
     if normalized is None or normalized == "fake":
@@ -244,6 +270,7 @@ def save_llm_settings(
     clean_base = (base_url or "").strip().rstrip("/") or preset.base_url
     if not clean_base:
         raise ValueError("自定义 provider 必须填写 Base URL")
+    clean_ocr_model = normalize_ocr_model(ocr_model) if ocr_model is not None else None
     with _settings_lock:
         existing = _read_settings_file(settings) or {}
         old_key = str(existing.get("api_key") or "").strip()
@@ -255,6 +282,15 @@ def save_llm_settings(
             "api_key": new_key,
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         }
+        if clean_ocr_model is not None:
+            record["ocr_model"] = clean_ocr_model
+        else:
+            try:
+                existing_ocr_model = normalize_ocr_model(existing.get("ocr_model"))
+            except ValueError:
+                pass
+            else:
+                record["ocr_model"] = existing_ocr_model
         path = settings_path(settings)
         path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = path.with_name(path.name + ".tmp")

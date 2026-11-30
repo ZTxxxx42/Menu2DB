@@ -32,8 +32,8 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
 | GET | `/api/health` | — | `{status:"ok", db:"ok"}` |
-| GET | `/api/config` | — | `{llm:{current:{provider,model,base_url,protocol,configured},presets:[{id,label,protocol,base_url,models,requires_key,configured}]}, vlm:current, ocr:{mode,model,available}, limits:{...}}`（绝不返回 key） |
-| PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?}`（api_key 空=保留原值） | `{llm:{current,presets}}`，脱敏 |
+| GET | `/api/config` | — | `{llm:{current:{provider,model,base_url,protocol,configured},presets:[{id,label,protocol,base_url,models,requires_key,configured}]}, vlm:current, ocr:{mode,model,models:[{id,label,description}],available}, limits:{...}}`（绝不返回 key） |
+| PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?, ocr_model?}`（api_key 空=保留原值；ocr_model 省略=保留当前 OCR 模型） | `{llm:{current,presets}, ocr:{model,models,...}}`，脱敏 |
 | POST | `/api/settings/llm/test` | 可选 `{provider, model, base_url?, api_key?}`（不传则测已保存配置） | `{ok, message}`（失败也返回 200） |
 | POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
@@ -56,6 +56,15 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 - CSRF：写操作（POST/PUT/PATCH/DELETE）若带 `Origin` 且主机不是 `127.0.0.1`/`localhost`，返回 403 `origin_forbidden`；无 Origin 的本地客户端放行。
 
 - `/api/config` 的 `extraction` 给出模式目录，`llm.presets[].supports_text/supports_vision` 给出模型能力；前端据此启用/禁用模式。
+
+- `ocr.model` 是当前有效模型，依次采用本机设置文件、`.env` 的 `OCR_MODEL`、默认值 `PP-OCRv6`。`ocr.models` 是前端下拉目录，每项包含 `id`、`label`、`description`，仅开放：
+  - `PP-OCRv6`（默认推荐）；
+  - `PP-OCRv5`；
+  - `PP-OCRv5-latin`（仅拉丁文字，不适合中文价目表）。
+
+  PP-StructureV3 与 PaddleOCR-VL 尚未适配，不属于合法选项。
+
+- `PUT /api/settings/llm` 可传入 `ocr_model` 切换 OCR 模型；非法值返回 400。保存后立即关闭旧 OCR 会话，下次识别按新模型重建，无需重启；若存在活动识别或结构化任务，切换返回 409，应等待任务完成后重试。
 
 - 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
 - 数据库：SQLite / MySQL / PostgreSQL，通过 `DATABASE_URL` 切换；不使用 MongoDB。

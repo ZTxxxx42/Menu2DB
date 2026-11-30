@@ -34,6 +34,32 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OCR_TOOL_NAME = "ocr"
 OCR_ARGS = ("-m", "paddleocr_mcp")
 OCR_EXTRA_ARGS = ("--ppocr_source", "local")
+OCR_MODEL_OPTIONS = (
+    {
+        "id": "PP-OCRv6",
+        "label": "PP-OCRv6",
+        "description": "新一代多语言 OCR 模型，适合中文价目表",
+    },
+    {
+        "id": "PP-OCRv5",
+        "label": "PP-OCRv5",
+        "description": "稳定的多语言 OCR 模型，适合中文价目表",
+    },
+    {
+        "id": "PP-OCRv5-latin",
+        "label": "PP-OCRv5-latin",
+        "description": "仅拉丁文字，不适合中文价目表",
+    },
+)
+_OCR_MODEL_IDS = {option["id"] for option in OCR_MODEL_OPTIONS}
+
+
+def normalize_ocr_model(value: object) -> str:
+    """去除首尾空白并校验 OCR 模型白名单；缺省回退由调用方的有效配置负责。"""
+    model = str(value).strip() if value is not None else ""
+    if model not in _OCR_MODEL_IDS:
+        raise ValueError("不支持的 OCR 模型")
+    return model
 
 
 class OcrError(Exception):

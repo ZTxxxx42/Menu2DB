@@ -881,6 +881,35 @@
     keyField.append(keyInput, keyHint);
     root.append(keyField);
 
+    const ocr = config.ocr || {};
+    const ocrModels = Array.isArray(ocr.models)
+      ? ocr.models.filter((item) => item && item.id != null && String(item.id))
+      : [];
+    const ocrSelect = make('select');
+    ocrSelect.id = 'ms-ocr-model';
+    ocrSelect.disabled = ocr.mode === 'fake' || !ocrModels.length;
+    for (const item of ocrModels) {
+      const option = document.createElement('option');
+      const id = String(item.id);
+      const label = item.label || id;
+      let description = item.description ? String(item.description) : '';
+      if (id === 'PP-OCRv5-latin' && !description.includes('仅拉丁文字，不适合中文价目表')) {
+        description = description
+          ? `${description}；仅拉丁文字，不适合中文价目表`
+          : '仅拉丁文字，不适合中文价目表';
+      }
+      option.value = id;
+      option.textContent = description ? `${label} — ${description}` : label;
+      ocrSelect.append(option);
+    }
+    if (ocr.model != null) ocrSelect.value = String(ocr.model);
+    if (!ocrSelect.value && ocrSelect.options.length) ocrSelect.selectedIndex = 0;
+    const initialOcrModel = ocr.model != null ? String(ocr.model) : '';
+    const ocrHint = ocr.mode === 'fake'
+      ? '演示模式不使用真实模型。'
+      : (!ocrModels.length ? '服务未返回可用 OCR 模型。' : '仅影响本地 OCR 识别，不改变视觉模型。');
+    root.append(labelledField('本地 OCR 模型', ocrSelect, ocrHint));
+
     const testRow = make('div', 'settings-test-row');
     const testButton = make('button', 'btn btn-secondary btn-sm', '测试连接');
     testButton.type = 'button';
@@ -978,10 +1007,14 @@
       const model = modelInput.value.trim();
       const baseUrl = baseUrlInput.value.trim();
       const apiKey = keyInput.value.trim();
+      const selectedOcrModel = ocrSelect.disabled ? '' : ocrSelect.value;
+      const ocrModel = selectedOcrModel && selectedOcrModel !== initialOcrModel
+        ? selectedOcrModel
+        : null;
       if (!provider) throw new Error('请选择服务商');
       if (!model) throw new Error('请填写模型名称');
       if (provider === 'custom' && !baseUrl) throw new Error('自定义服务商必须填写接口地址');
-      return { provider, model, base_url: baseUrl, api_key: apiKey };
+      return { provider, model, base_url: baseUrl, api_key: apiKey, ocr_model: ocrModel };
     }
 
     testButton.addEventListener('click', async () => {
@@ -997,9 +1030,15 @@
       testButton.textContent = '测试中…';
       setResult(null, '正在连接…');
       try {
+        const testPayload = {
+          provider: payload.provider,
+          model: payload.model,
+          base_url: payload.base_url,
+          api_key: payload.api_key,
+        };
         const response = await api('/api/settings/llm/test', {
           method: 'POST',
-          body: payload,
+          body: testPayload,
         });
         const failed = Boolean(response &&
           (response.ok === false || response.success === false || response.status === 'error'));

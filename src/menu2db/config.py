@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_OCR_MODEL = "PP-OCRv6"
+
 
 class Settings(BaseSettings):
     """集中配置。.env 不存在时全部使用默认值，服务仍可启动。"""
@@ -33,7 +35,7 @@ class Settings(BaseSettings):
     # 本地 OCR（PaddleOCR MCP，stdio）
     ocr_mode: Literal["mcp", "fake"] = "mcp"
     ocr_python: str = ""
-    ocr_model: str = "PP-OCRv5"
+    ocr_model: str = DEFAULT_OCR_MODEL
     ocr_timeout_seconds: float = Field(default=300.0, ge=10, le=1800)
     # 中文用户名下 Paddle C++ 推理会解析失败，缓存目录必须放在纯英文路径
     ocr_cache_home: str = "C:/pdx_models"

@@ -128,6 +128,72 @@ def test_settings_file_persistence_and_key_retention(tmp_path):
     assert saved.api_key == "sk-secret"
 
 
+def test_invalid_env_ocr_model_falls_back_to_default(tmp_path):
+    settings = _settings(tmp_path, ocr_model="not-a-supported-model")
+    assert llm.get_ocr_model(settings) == "PP-OCRv6"
+
+
+def test_saved_ocr_model_overrides_env(tmp_path):
+    settings = _settings(tmp_path, ocr_model="PP-OCRv5")
+    llm.save_llm_settings(
+        provider="openai",
+        model="gpt-5",
+        ocr_model="PP-OCRv6",
+        settings=settings,
+    )
+    assert llm.get_ocr_model(settings) == "PP-OCRv6"
+
+
+def test_llm_only_save_does_not_pin_env_ocr_model(tmp_path):
+    settings = _settings(tmp_path, ocr_model="PP-OCRv5")
+    llm.save_llm_settings(provider="openai", model="gpt-5", settings=settings)
+    record = json.loads(llm.settings_path(settings).read_text(encoding="utf-8"))
+    assert "ocr_model" not in record
+    assert llm.get_ocr_model(settings) == "PP-OCRv5"
+
+
+def test_llm_only_save_preserves_existing_saved_ocr_model(tmp_path):
+    settings = _settings(tmp_path, ocr_model="PP-OCRv5")
+    llm.save_llm_settings(
+        provider="openai",
+        model="gpt-5",
+        ocr_model="PP-OCRv6",
+        settings=settings,
+    )
+    llm.save_llm_settings(provider="openai", model="gpt-5-mini", settings=settings)
+    record = json.loads(llm.settings_path(settings).read_text(encoding="utf-8"))
+    assert record["ocr_model"] == "PP-OCRv6"
+    assert llm.get_ocr_model(settings) == "PP-OCRv6"
+
+
+def test_save_ocr_model_preserves_llm_settings_and_key(tmp_path):
+    settings = _settings(tmp_path, llm_api_key="", ocr_model="PP-OCRv5")
+    llm.save_llm_settings(
+        provider="openai",
+        model="gpt-5",
+        api_key="sk-ocr-secret",
+        settings=settings,
+    )
+
+    saved = llm.save_llm_settings(
+        provider="openai",
+        model="gpt-5",
+        api_key="",
+        ocr_model="PP-OCRv6",
+        settings=settings,
+    )
+    record = json.loads(llm.settings_path(settings).read_text(encoding="utf-8"))
+    assert saved.provider == "openai"
+    assert saved.model == "gpt-5"
+    assert saved.base_url == "https://api.openai.com/v1"
+    assert saved.api_key == "sk-ocr-secret"
+    assert record["provider"] == "openai"
+    assert record["model"] == "gpt-5"
+    assert record["base_url"] == "https://api.openai.com/v1"
+    assert record["api_key"] == "sk-ocr-secret"
+    assert record["ocr_model"] == "PP-OCRv6"
+
+
 def test_public_api_never_returns_key(tmp_path):
     settings = _settings(tmp_path, llm_api_key="")
     llm.save_llm_settings(provider="openai", model="gpt-5", api_key="sk-secret", settings=settings)

@@ -13,8 +13,8 @@ Menu2DB 是一个单进程、本地运行的 FastAPI 应用。浏览器上传价
 | Web / API | `src/menu2db/api.py`、`templates/`、`static/` | 上传页、校对页、全部 `/api` 端点、DTO 组装、统一错误 JSON | FastAPI + Jinja2 + 原生 JS，无前端构建链；同步路由，不引入 async SQLAlchemy |
 | 上传与图像 | `src/menu2db/imaging.py` | 内容嗅探（PNG/JPEG/WebP/PDF）、EXIF 转正、PDF 逐页渲染、长边压缩、UUID 落盘、sha256、按需缩放与 ETag | 只接受可解码的图片和 PDF；PDF 一律渲染成图，不抽取文本层 |
 | 识别编排 | `src/menu2db/pipeline.py` | 识别模式选择、进程内 Job 注册表、线程池调度、单页识别、草稿写入、告警重算、确认入库、启动恢复 | 单批次同时只允许一个识别任务；网络调用期间不持有数据库事务 |
-| 本地 OCR | `src/menu2db/ocr.py` | PaddleOCR 官方 MCP（stdio）客户端；后台线程持有事件循环，对外提供同步 `ocr_image()`；`FakeOcrProvider` 用于测试 | OCR 子进程通过 data URL 接收图片；`ocr_llm` 只把 OCR 文本发给模型，`vlm` / `dual` 的图片由编排层另行发送 |
-| 结构化模型 | `src/menu2db/llm.py`、`src/menu2db/prompts.py` | Provider 预设与工厂、OpenAI 兼容 / Anthropic 协议、运行时设置持久化、重试、JSON 校验与一次修复调用、提示词与版本号 | 不引入厂商 SDK；密钥不写日志、不经 API 返回 |
+| 本地 OCR | `src/menu2db/ocr.py` | PaddleOCR 官方 MCP（stdio）客户端；后台线程持有事件循环，对外提供同步 `ocr_image()`；常驻 Provider 的关闭与重建；`FakeOcrProvider` 用于测试 | OCR 子进程通过 data URL 接收图片；`ocr_llm` 只把 OCR 文本发给模型，`vlm` / `dual` 的图片由编排层另行发送 |
+| 结构化模型与运行时设置 | `src/menu2db/llm.py`、`src/menu2db/prompts.py` | Provider 预设与工厂、OpenAI 兼容 / Anthropic 协议、结构化与 OCR 设置持久化、重试、JSON 校验与一次修复调用、提示词与版本号 | 不引入厂商 SDK；密钥不写日志、不经 API 返回 |
 | 规则与契约 | `src/menu2db/normalize.py`、`src/menu2db/schemas.py` | 纯函数规则层：文本/分类/单位归一、价格解析为分、去重/冲突/异常检测、告警分级；严格 Pydantic 提取契约与 API DTO | 规则结果优先于模型给出的数字字段 |
 | 存储 | `src/menu2db/db.py`、`src/menu2db/models.py` | SQLAlchemy 2.x 引擎/会话、5 张 ORM 表、SQLite PRAGMA、`create_all` 与有限的加列兼容 | 通用 SQL 类型，面向 SQLite / MySQL / PostgreSQL；无迁移框架 |
 | 导出 | `src/menu2db/exporters.py` | 仅对已确认批次导出 CSV / JSON / XLSX；`extra` 字段拍平为列 | CSV 使用 `utf-8-sig`；未确认批次返回 409 |
@@ -209,7 +209,15 @@ erDiagram
 
 **边界**：不引入厂商 SDK；自定义 provider 需要用户自行保证 Base URL 与模型真实支持的能力；密钥只存本地，API 仅返回脱敏状态。
 
-### 5.5 SQLAlchemy 通用模型，只支持关系型数据库
+### 5.5 OCR 模型可运行时切换
+
+**决策**：网页「模型设置」统一保存结构化模型与 OCR 模型。OCR 模型写入本机 `data/llm_settings.json`，有效值依次取本机设置、`.env` 的 `OCR_MODEL`、默认值 `PP-OCRv6`；`/api/config` 通过 `ocr.model` 返回有效值，通过 `ocr.models` 返回带中文说明的选项目录。
+
+**运行时规则**：仅开放 `PP-OCRv6`（默认推荐）、`PP-OCRv5` 与 `PP-OCRv5-latin`；latin 仅适用于拉丁文字，不适合中文价目表。保存后立即关闭旧 OCR Provider / MCP 会话，下次识别按新模型惰性重建，无需重启服务。存在活动识别或结构化任务时拒绝切换并返回 409，避免关闭正在使用的会话或在同一批次中混用模型。
+
+**边界**：模型值必须通过白名单规范化，不能直接把任意字符串交给 OCR 子进程。PP-StructureV3 与 PaddleOCR-VL 的工具和返回结构不同，尚未适配，不能仅靠修改模型名启用。
+
+### 5.6 SQLAlchemy 通用模型，只支持关系型数据库
 
 **决策**：用 SQLAlchemy 2.x 同步 ORM，通过 `DATABASE_URL` 切换 SQLite / MySQL / PostgreSQL；核心字段通用，行业差异放入 `extra` JSON。
 
@@ -217,7 +225,7 @@ erDiagram
 
 **边界**：明确不支持 MongoDB 等非关系型数据库；没有 Alembic 等迁移框架，`create_all` 只建缺失的表，启动时仅补 `pages.raw_ocr`、`pages.raw_secondary`、`pages.extract_mode`、`batches.extract_mode` 四列。切换数据库不会迁移旧数据，需要自行导出并导入（当前没有导入接口）。
 
-### 5.6 原始输出留档
+### 5.7 原始输出留档
 
 **决策**：保存 `raw_ocr`、`raw_response`、`raw_secondary`、`raw_json` 与每行 `source_row_index`。
 

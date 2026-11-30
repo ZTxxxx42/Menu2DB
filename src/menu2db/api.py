@@ -175,6 +175,15 @@ def _job_out(batch_id: int) -> JobOut | None:
     return JobOut.model_validate(data) if data else None
 
 
+def _public_ocr_config(settings: Settings) -> dict[str, Any]:
+    return {
+        "mode": settings.ocr_mode,
+        "model": llm.get_ocr_model(settings),
+        "models": [dict(option) for option in ocr.OCR_MODEL_OPTIONS],
+        "available": ocr.ocr_available(settings),
+    }
+
+
 def _public_config(settings: Settings) -> dict[str, Any]:
     # vlm 是 current 的别名，兼容旧前端；任何响应都不包含 API Key。
     current = llm.public_current(settings)
@@ -184,11 +193,7 @@ def _public_config(settings: Settings) -> dict[str, Any]:
             "presets": llm.public_presets(settings),
         },
         "vlm": current,
-        "ocr": {
-            "mode": settings.ocr_mode,
-            "model": settings.ocr_model,
-            "available": ocr.ocr_available(settings),
-        },
+        "ocr": _public_ocr_config(settings),
         "extraction": {
             "default": pipeline.DEFAULT_EXTRACT_MODE,
             "modes": [dict(mode) for mode in pipeline.EXTRACT_MODES],
@@ -262,21 +267,48 @@ def app_config(settings: AppSettings) -> dict[str, Any]:
 
 @router.put("/api/settings/llm")
 def update_llm_settings(payload: LLMSettingsUpdate, settings: AppSettings) -> dict[str, Any]:
+    current_ocr_model = llm.get_ocr_model(settings)
     try:
+        next_ocr_model = (
+            ocr.normalize_ocr_model(payload.ocr_model)
+            if payload.ocr_model is not None
+            else current_ocr_model
+        )
+    except ValueError as exc:
+        raise ApiError(400, "invalid_ocr_model", str(exc)) from exc
+    ocr_model_changed = next_ocr_model != current_ocr_model
+
+    def save_llm() -> None:
         llm.save_llm_settings(
             provider=payload.provider,
             model=payload.model,
             base_url=payload.base_url,
             api_key=payload.api_key,
+            ocr_model=payload.ocr_model,
             settings=settings,
         )
+
+    try:
+        if ocr_model_changed:
+            with pipeline.registry.idle_guard() as idle:
+                if not idle:
+                    raise ApiError(
+                        409,
+                        "ocr_switch_running",
+                        "识别/结构化任务仍在运行，请等待完成后再切换 OCR 模型",
+                    )
+                save_llm()
+                pipeline.reset_ocr_provider()
+        else:
+            save_llm()
     except ValueError as exc:
         raise ApiError(400, "invalid_llm_settings", str(exc)) from exc
     return {
         "llm": {
             "current": llm.public_current(settings),
             "presets": llm.public_presets(settings),
-        }
+        },
+        "ocr": _public_ocr_config(settings),
     }
 
 
@@ -881,9 +913,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         init_db()
         pipeline.recover_interrupted_batches()
         effective = llm.get_effective_llm(app_settings)
+        effective_ocr_model = llm.get_ocr_model(app_settings)
         logger.info(
-            "Menu2DB 启动：ocr=%s llm=%s model=%s configured=%s data_dir=%s",
+            "Menu2DB 启动：ocr=%s ocr_model=%s llm=%s model=%s configured=%s data_dir=%s",
             app_settings.ocr_mode,
+            effective_ocr_model,
             effective.provider,
             effective.model,
             effective.configured,
