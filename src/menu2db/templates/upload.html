@@ -24,12 +24,21 @@
       <span class="brand-tag">价目表转数据库</span>
     </a>
     <div class="topbar-right">
-      <button type="button" class="btn btn-ghost btn-sm" id="model-settings" title="选择结构化模型与服务商">
+      <button type="button" class="btn btn-ghost btn-sm" id="db-settings"
+              aria-label="数据库设置" title="配置数据库类型与连接">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <ellipse cx="12" cy="6" rx="7.5" ry="3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M4.5 6v12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+        </svg><span class="btn-label">数据库设置</span>
+      </button>
+      <button type="button" class="btn btn-ghost btn-sm" id="model-settings"
+              aria-label="模型设置" title="选择结构化模型与服务商">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="M4 7h9M17 7h3M4 17h3M11 17h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
         <circle cx="15" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/>
         <circle cx="9" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/>
-      </svg>模型设置
+      </svg><span class="btn-label">模型设置</span>
       </button>
       <span class="provider-chip" id="provider-chip" title="正在读取服务配置">
         <span class="dot dot-pending" id="provider-dot" aria-hidden="true"></span>
@@ -209,6 +218,22 @@
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="modal-cancel">取消</button>
         <button type="button" class="btn btn-primary" id="modal-ok">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="db-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true"
+         aria-labelledby="db-modal-title" aria-describedby="db-modal-desc">
+      <h2 class="modal-title" id="db-modal-title">数据库设置</h2>
+      <p class="modal-desc" id="db-modal-desc">
+        批次与价目数据保存在所选数据库中；SQLite 生成的 .db 文件可直接交付。
+      </p>
+      <form class="db-body" id="db-body" novalidate></form>
+      <p class="modal-error" id="db-modal-error" role="alert" hidden></p>
+      <div class="modal-actions db-actions">
+        <button type="button" class="btn btn-ghost" id="db-cancel">取消</button>
+        <button type="button" class="btn btn-primary" id="db-save">保存并切换</button>
       </div>
     </div>
   </div>
