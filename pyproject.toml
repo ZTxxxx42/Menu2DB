@@ -34,6 +34,10 @@ ocr-gpu = [
     "paddleocr-mcp>=0.8.5",
     "paddleocr[doc-parser]>=3.7.0",
     "paddlepaddle-gpu==3.3.1",
+    # Windows 版 Paddle 需要这两个运行库；PP-OCRv6/VL 的 GPU 推理都会用到。
+    # 版本需与 Paddle 3.3.1 的 cu126 / cuDNN 9.9 构建匹配。
+    "nvidia-cudnn-cu12==9.9.0.52; sys_platform == 'win32'",
+    "nvidia-cublas-cu12==12.6.4.1; sys_platform == 'win32'",
 ]
 
 [project.scripts]
