@@ -157,6 +157,32 @@ def test_full_ocr_llm_flow(client, make_batch, standard_extraction, ocr_fixture,
     assert not (data_dir / "batches" / str(batch_id)).exists()
 
 
+def test_patch_price_text_is_normalized(client, make_batch, clean_extraction):
+    _batch_id, page_id = make_batch(text_fixture=clean_extraction)
+    gongbao = _item_by_name(client.get(f"/api/pages/{page_id}").json()["items"], "宫保鸡丁")
+    cases = [
+        ("38元", "38", "fixed", 3800, 3800),
+        ("30-40", "30-40", "range", 3000, 4000),
+        ("时价", "时价", "market", None, None),
+    ]
+    for raw, text, kind, low, high in cases:
+        response = client.patch(
+            f"/api/draft-items/{gongbao['id']}", json={"price_text": raw}
+        )
+        assert response.status_code == 200, response.text
+        item = response.json()["item"]
+        assert item["price_text"] == text
+        assert item["price_kind"] == kind
+        assert item["price_min_cents"] == low
+        assert item["price_max_cents"] == high
+        # 入库后读回同样保持规范化。
+        stored = _item_by_name(
+            client.get(f"/api/pages/{page_id}").json()["items"], "宫保鸡丁"
+        )
+        assert stored["price_text"] == text
+        assert stored["price_kind"] == kind
+
+
 def test_upload_multiple_files_and_list(client, upload, make_png):
     png = make_png()
     response = upload(

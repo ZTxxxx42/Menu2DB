@@ -257,7 +257,7 @@ LLM_MODEL=deepseek-flash
 |---|---|---|---|
 | `dual_read_conflict` | warn | 两路都识别到该行，但价格（按分比较）不一致；系统保留 OCR+文本模型结果并降低置信度 | 对照原图确认价格；必要时手动修改 |
 | `dual_read_single` | warn | 只有一路识别到该行，另一路漏行或该路失败 | 确认是否漏行；补行或删除 |
-| `model_price_mismatch` | warn | 模型给出的数字与 `price_text` 规则解析不一致，已采用规则结果 | 核对原文价格 |
+| `model_price_mismatch` | warn | 模型给出的数字与规范化 `price_text` 的规则解析不一致，已采用规则结果 | 对照原图核对价格 |
 | `low_confidence` | warn | 模型置信度低于 0.6 | 重点核对 |
 | `merged_cell` / `shared_price` | warn | 合并单元格或一个价格覆盖多个规格 | 确认价格适用范围 |
 | `unreadable` / `blurry_region` | warn | 文字不清晰或局部模糊 | 对照原图 |
@@ -307,7 +307,7 @@ mysql -u user -p target_db < sql/full-mysql.sql
 psql -d target_db -f sql/full-postgresql.sql
 ```
 
-也可直接使用包内 `menu2db-batch-<id>.db`。目标库只需先创建为空库，脚本会建 `items` 表并写入该批次数据。`data/items.csv` / `data/items.xlsx` 是同一份数据的表格版，列为分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码与 `extra.*` 扩展列，不含「置信度」。
+也可直接使用包内 `menu2db-batch-<id>.db`。目标库只需先创建为空库，脚本会建 `items` 表并写入该批次数据。`data/items.csv` / `data/items.xlsx` 是同一份数据的表格版，列为分类、名称、规格、价格（原「价格原文」）、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码与 `extra.*` 扩展列，不含「置信度」。
 
 旧版交付包会带出 `batches`、`pages`、`categories`、`draft_items` 等内部表。若目标库导入过旧版包，建议删除旧表或换空库后重新导入新版 `full-*.sql`，避免残留内部表与旧结构影响查询。
 

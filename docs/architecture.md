@@ -56,7 +56,7 @@ flowchart TD
 
 1. **上传与预处理**：按文件内容而不是扩展名判断类型；PDF 每页渲染为一张图；原图原样保存，另存一份转正、压缩后的 JPEG 供 OCR 和校对页使用。
 2. **识别**：批次创建时选择模式，也可在识别请求中覆盖并持久化。`ocr_llm` 先在本地 OCR，再把文字行交给文本模型；`vlm` 直接把图片交给视觉模型；`dual` 两路都跑并合并结果。
-3. **规则校验**：模型输出先通过严格契约校验；价格以 `price_text` 原文为权威，用 `Decimal` 解析后转成整数分；规则发现的问题转为分级告警。
+3. **规则校验**：模型输出先通过严格契约校验；价格以规范化后的 `price_text` 为准（`38`、`30-40`、`时价`、`免费`），用 `Decimal` 解析后转成整数分；模型/OCR 的原始写法保留在 `raw_json` 中可追溯，规则发现的问题转为分级告警。
 4. **人工校对**：草稿行可编辑、可新增（补模型漏行）、可删除（去幻觉行）；编辑后服务端重跑该行规则并返回新告警。
 5. **确认入库**：要求勾选「已对照原图逐项核对」且全批无 `error` 级告警；在事务中先删除该批次旧 `items`，再从草稿复制，批次置为 `confirmed`。
 6. **导出**：仅已确认批次可导出，保证导出数据与人工校对结果一致；交付包只含业务表 `items`，不导出应用内部表。
@@ -153,7 +153,7 @@ erDiagram
 - `pages.prompt_version`：生成该页结果时的提示词版本号，便于对比不同版本效果。
 - `draft_items.source_row_index`：指回当页 `raw_json.rows[i]` 的行号，用于追溯模型原始输出。
 - `draft_items.edited`：该行是否被人工修改；未加 `force` 的重新识别会因它被阻止，避免覆盖人工校对。
-- `draft_items.price_text`：价格原文，始终保留；`price_min_cents` / `price_max_cents` 为解析后的整数分。
+- `draft_items.price_text`：规范化价格文本，统一为数字形式（`38`、`30-40`、`时价`、`免费`），始终保留；单位与货币分别写入 `unit` / `currency`，起价用 `price_kind=from`；原始写法可在 `pages.raw_json` 中追溯。`price_min_cents` / `price_max_cents` 为解析后的整数分。
 - `draft_items.warnings` / `draft_items.extra`：以 JSON 文本存储；`extra` 承载行业特有字段，导出时拍平为列。
 - `items`：确认后的正式数据，从草稿复制并保留 `draft_item_id`、`source_page_index` 追溯线索。这是应用内部表；交付包中的 `items` 是另行生成的独立单表，只保留业务字段，不带 `batch_id`、`draft_item_id` 等内部列。
 
@@ -162,6 +162,7 @@ erDiagram
 ### 3.2 约束与不变量
 
 - 金额一律用**分**（整数）：模型输出的元经 `Decimal` 量化后乘 100；UI 与导出展示时除以 100，保留两位小数。`currency` 默认 `CNY`。
+- `price_text` 统一为数字文本：单价 `38`、区间 `30-40`、`时价`、`免费`；单位与货币分别存入 `unit` / `currency`，起价用 `price_kind=from`，不把单位符号写进价格文本。
 - 唯一约束：`pages(batch_id, idx)`、`categories(batch_id, normalized_name)`。
 - 同一批次内分类按 `normalized_name` 合并，避免同义词产生重复分类。
 - 页面状态与批次状态是两套独立状态：批次 `ready` 不代表每一页都成功，失败页会保留 `failed` 与 `error`。
@@ -197,7 +198,7 @@ erDiagram
 
 ### 5.3 规则与模型双读交叉校验
 
-**决策**：价格解析以 `price_text` 原文为准，规则结果覆盖模型给出的 `price_min` / `price_max`；不一致时加 `model_price_mismatch`。`dual` 模式再引入视觉模型作为第二读，逐行比对名称、规格与价格。
+**决策**：价格解析以规范化后的 `price_text` 为准，规则结果覆盖模型给出的 `price_min` / `price_max`；不一致时加 `model_price_mismatch`。`dual` 模式再引入视觉模型作为第二读，逐行比对名称、规格与价格。
 
 **理由**：规则是确定性的、可测试的，能拦住「38/48」这类歧义价格和模型数字漂移；双读以较低实现成本暴露模型间分歧，比多模型投票简单。
 

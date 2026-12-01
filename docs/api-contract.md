@@ -25,6 +25,7 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 - `status(batch)`：`draft | recognizing | ready | confirmed`
 - `status(page)`：`pending | running | ok | failed`
 - `price_kind`：`fixed | range | from | market | free | unknown`
+- `price_text`：规范化价格文本，如 `38`、`30-40`、`时价`、`免费`，不再保存原始写法；单位与货币分别在 `unit`、`currency`，起价用 `price_kind=from`。
 - 金额字段为**分**（整数，元×100）；UI 展示时除以 100，保留两位小数。
 
 ## 端点
@@ -70,12 +71,12 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 - 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
 - 交付包只导出业务表 `items`，无外键、无其他表；应用内部的 `batches` / `pages` / `categories` / `draft_items` 仅存于 Menu2DB 自身数据库，不进入交付包。`items` 字段按序为：`id`、`category_name`、`name`、`spec`、`description`、`price_text`、`price_kind`、`price_min_cents`、`price_max_cents`、`currency`、`unit`、`sort_order`、`extra`、`source_page_index`。
 - 交付包中的 SQL 由服务端按数据库方言确定性生成，不调用大模型；`.db` 为该批次 `items` 的 SQLite 单表快照，SQL 脚本用于空库建表导入。
-- 交付包内 CSV/XLSX 列为：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码，外加 `extra.*` 扩展列；不含「置信度」列。
+- 交付包内 CSV/XLSX 列为：分类、名称、规格、价格（原「价格原文」）、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码，外加 `extra.*` 扩展列；不含「置信度」列。
 - 应用自身数据库支持 SQLite / MySQL / PostgreSQL，通过 `.env` 的 `DATABASE_URL` 配置；默认 SQLite；不使用 MongoDB。
 
 - 上传按内容嗅探类型（PNG/JPEG/WebP/PDF），PDF 每页渲染成一张图；单文件 ≤ `max_upload_mb`，PDF ≤ `max_pdf_pages`。
 - 识别为后台线程池任务（`VLM_CONCURRENCY`），前端每 1.5s 轮询 `/api/batches/{id}` 的 `job` 与 `pages[].status`。
 - `RECOGNITION_MODE=inline` 时同步执行，接口仍返回 `{job}`（job.status 直接为 `done`），便于测试。
 - 服务启动时把残留 `running` 页重置为 `failed`，error="上次识别被中断"。
-- 导出列：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码、extra 拍平；不含「置信度」；CSV 用 utf-8-sig。
+- 导出列：分类、名称、规格、价格（原「价格原文」）、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码、extra 拍平；不含「置信度」；CSV 用 utf-8-sig。
 - 仅绑定 127.0.0.1；图片发给第三方 VLM，README 需说明。

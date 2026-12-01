@@ -3147,11 +3147,14 @@
       name: '名称',
       spec: '—',
       unit: '—',
-      price_text: '38 / 38起 / 时价',
+      price_text: '38 / 30-40 / 时价 / 免费',
       category_name: '未分类',
     };
     if (placeholders[field]) input.placeholder = placeholders[field];
-    if (field === 'price_text') input.classList.add('is-mono');
+    if (field === 'price_text') {
+      input.classList.add('is-mono');
+      input.title = '只填价格数字，如 38 / 30-40 / 时价 / 免费；单位请填在「单位」列。';
+    }
     input.addEventListener('keydown', onCellKeydown);
     input.addEventListener('blur', () => commitField(item, field, input));
     return input;
@@ -3214,14 +3217,14 @@
       td.append(make('span', 'cell-text is-mono', item.price_text || '—'));
       return td;
     }
-    td.append(makeCellInput(item, 'price_text', '价格原文'));
+    td.append(makeCellInput(item, 'price_text', '价格'));
     return td;
   }
 
   function parsedNode(item) {
     const info = priceInfo(item);
     const span = make('span', `price-cell ${info.cls || ''}`.trim(), info.text);
-    span.title = `原文：${item.price_text || '—'} · 类型：${KIND_LABELS[item.price_kind] || '未识别'}`;
+    span.title = `价格：${item.price_text || '—'} · 类型：${KIND_LABELS[item.price_kind] || '未识别'}`;
     return span;
   }
 

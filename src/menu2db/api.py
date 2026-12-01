@@ -790,6 +790,7 @@ def patch_draft_item(
         elif "price_text" in changes:
             row = pipeline.draft_to_row(draft)
             normalize.refresh_price_from_text(row)
+            draft.price_text = row.price_text
             draft.price_kind = row.price_kind
             draft.price_min_cents = row.price_min_cents
             draft.price_max_cents = row.price_max_cents

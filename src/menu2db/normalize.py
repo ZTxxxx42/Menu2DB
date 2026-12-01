@@ -305,7 +305,7 @@ _NUMBER_TOKEN = (
 )
 _NUM_RE = re.compile(rf"-?(?:{_NUMBER_TOKEN})")
 _RANGE_RE = re.compile(
-    rf"(?P<a>[¥￥]?\s*-?(?:{_NUMBER_TOKEN}))\s*(?:-|~|—|–|至|到)\s*(?P<b>[¥￥]?\s*-?(?:{_NUMBER_TOKEN}))"
+    rf"(?P<a>[¥￥]?\s*-?(?:{_NUMBER_TOKEN}))\s*(?:元|圆)?\s*(?:-|~|—|–|至|到)\s*(?P<b>[¥￥]?\s*-?(?:{_NUMBER_TOKEN}))"
 )
 _DISCOUNT_RE = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?|[一二三四五六七八九十百千万]+)\s*折")
 _FREE_RE = re.compile(r"(免费|赠送|不收钱|不要钱|(?<![\d.,])0\s*元|零元|(?<![\d.,])0\.0+\s*元)")
@@ -554,6 +554,32 @@ def _format_model_price(kind: str, price_min: Decimal | None, price_max: Decimal
     return ""
 
 
+def _cents_text(cents: int) -> str:
+    """分 -> 元文本，去掉尾随 0 与小数点（3800 -> "38"，3850 -> "38.5"）。"""
+    return format((Decimal(cents) / 100).normalize(), "f")
+
+
+def canonical_price_text(
+    kind: str,
+    min_cents: int | None,
+    max_cents: int | None,
+    fallback: str,
+) -> str:
+    """把 price_text 统一为纯数字文本（元）；无法确定数字时返回 fallback 原文。
+
+    fixed/from：min_cents 的元文本；range：``min-max``；market：时价；free：免费。
+    """
+    if kind in (PriceKind.FIXED.value, PriceKind.FROM.value) and min_cents is not None:
+        return _cents_text(min_cents)
+    if kind == PriceKind.RANGE.value and min_cents is not None and max_cents is not None:
+        return f"{_cents_text(min_cents)}-{_cents_text(max_cents)}"
+    if kind == PriceKind.MARKET.value:
+        return "时价"
+    if kind == PriceKind.FREE.value:
+        return "免费"
+    return fallback
+
+
 def _normalize_currency(raw: Any, text: str) -> str:
     currency = normalize_text(raw).upper()
     aliases = {"RMB": "CNY", "人民币": "CNY", "¥": "CNY", "￥": "CNY"}
@@ -615,6 +641,11 @@ def reconcile_row(raw_row: ExtractionRow, ctx: ReconcileContext) -> ReconciledRo
         if kind == PriceKind.UNKNOWN.value and parsed.kind != PriceKind.UNKNOWN.value:
             kind = parsed.kind
 
+    # currency 依赖货币符号，必须基于规范化前的原文计算；随后再把 price_text 统一为数字。
+    currency = _normalize_currency(raw_row.currency, price_text)
+    if parsed.error is None and kind != PriceKind.UNKNOWN.value:
+        price_text = canonical_price_text(kind, price_min, price_max, price_text)
+
     unit = parsed.unit or normalize_unit(raw_row.unit)
     spec = normalize_text(raw_row.spec)
     if unit is None and spec:
@@ -638,7 +669,7 @@ def reconcile_row(raw_row: ExtractionRow, ctx: ReconcileContext) -> ReconciledRo
         price_kind=kind,
         price_min_cents=price_min,
         price_max_cents=price_max,
-        currency=_normalize_currency(raw_row.currency, price_text),
+        currency=currency,
         unit=unit or "",
         confidence=raw_row.confidence,
         extra=dict(raw_row.extra or {}),
@@ -663,12 +694,15 @@ def manual_row(
 ) -> ReconciledRow:
     """从人工补行输入构造行对象，价格按原文规则解析。"""
     text = normalize_text(price_text)
+    # 货币符号只存在于输入原文中，先算 currency 再规范化 price_text。
+    currency = _normalize_currency("CNY", text)
     parsed = parse_price(text, unit_hint=unit)
     warnings: list[RowWarning] = []
     if parsed.error is None and parsed.kind != PriceKind.UNKNOWN.value:
         kind = parsed.kind
         price_min = parsed.min_cents
         price_max = parsed.max_cents
+        text = canonical_price_text(kind, price_min, price_max, text)
         for code in parsed.warnings:
             _add_warning(warnings, code)
     else:
@@ -689,7 +723,7 @@ def manual_row(
         price_kind=kind,
         price_min_cents=price_min,
         price_max_cents=price_max,
-        currency=_normalize_currency("CNY", text),
+        currency=currency,
         unit=parsed.unit or is_unit_word(unit) or normalize_unit(unit) or "",
         confidence=None,
         extra=dict(extra or {}),
@@ -701,8 +735,9 @@ def manual_row(
 
 
 def refresh_price_from_text(row: ReconciledRow) -> ParsedPrice:
-    """PATCH 价格原文后重跑解析：规则结果覆盖数字字段。"""
-    parsed = parse_price(row.price_text, unit_hint=row.unit)
+    """PATCH 价格原文后重跑解析：规则结果覆盖数字字段，成功后统一为纯数字文本。"""
+    original = row.price_text
+    parsed = parse_price(original, unit_hint=row.unit)
     row.warnings = [
         warning
         for warning in row.warnings
@@ -713,6 +748,9 @@ def refresh_price_from_text(row: ReconciledRow) -> ParsedPrice:
         row.price_kind = parsed.kind
         row.price_min_cents = parsed.min_cents
         row.price_max_cents = parsed.max_cents
+        row.price_text = canonical_price_text(
+            row.price_kind, row.price_min_cents, row.price_max_cents, original
+        )
         if parsed.unit:
             row.unit = parsed.unit
         for code in parsed.warnings:

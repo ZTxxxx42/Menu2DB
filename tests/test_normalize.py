@@ -177,6 +177,41 @@ def _raw_row(**kwargs):
     return ExtractionRow(**defaults)
 
 
+# 规则层把 price_text 统一成数字形态；解析失败/unknown 保留规范化原文。
+PRICE_TEXT_CASES = [
+    ("38", "38", "fixed", 3800, 3800, ""),
+    ("¥38", "38", "fixed", 3800, 3800, ""),
+    ("￥ 38.00", "38", "fixed", 3800, 3800, ""),
+    ("38元", "38", "fixed", 3800, 3800, ""),
+    ("38 元", "38", "fixed", 3800, 3800, ""),
+    ("38元/份", "38", "fixed", 3800, 3800, "份"),
+    ("38.5", "38.5", "fixed", 3850, 3850, ""),
+    ("三十八", "38", "fixed", 3800, 3800, ""),
+    ("30-40", "30-40", "range", 3000, 4000, ""),
+    ("30元至40元", "30-40", "range", 3000, 4000, ""),
+    ("38起", "38", "from", 3800, None, ""),
+    ("38元起", "38", "from", 3800, None, ""),
+    ("时价", "时价", "market", None, None, ""),
+    ("面议", "时价", "market", None, None, ""),
+    ("免费", "免费", "free", 0, 0, ""),
+    ("0元", "免费", "free", 0, 0, ""),
+    ("8.8折", "8.8折", "unknown", None, None, ""),
+    ("38/48", "38/48", "unknown", None, None, ""),
+]
+
+
+@pytest.mark.parametrize(
+    "raw,expected_text,kind,min_cents,max_cents,unit", PRICE_TEXT_CASES
+)
+def test_reconcile_normalizes_price_text(raw, expected_text, kind, min_cents, max_cents, unit):
+    row = N.reconcile_row(_raw_row(price_text=raw), _CTX)
+    assert row.price_text == expected_text
+    assert row.price_kind == kind
+    assert row.price_min_cents == min_cents
+    assert row.price_max_cents == max_cents
+    assert row.unit == unit
+
+
 def test_reconcile_rule_overrides_model_price():
     row = N.reconcile_row(
         _raw_row(price_text="38元", price_kind="fixed", price_min=Decimal(48)),
@@ -257,6 +292,7 @@ def test_reconcile_copies_extra_and_bbox():
 
 def test_manual_row_and_refresh_price():
     row = N.manual_row(name="芒果布丁", price_text="18元", category_name="甜点", spec="份")
+    assert row.price_text == "18"
     assert row.price_min_cents == 1800
     assert row.category_name == "甜品"
     assert row.edited is True
@@ -264,6 +300,19 @@ def test_manual_row_and_refresh_price():
     parsed = N.refresh_price_from_text(row)
     assert parsed.min_cents == 4200
     assert row.price_min_cents == 4200
+    assert row.price_text == "42"
+
+
+def test_manual_row_normalizes_price_text_and_keeps_unit():
+    row = N.manual_row(name="宫保鸡丁", price_text="38元", unit="份")
+    assert row.price_text == "38"
+    assert row.price_min_cents == 3800
+    assert row.unit == "份"
+
+    row = N.manual_row(name="水煮鱼", price_text="38元/份")
+    assert row.price_text == "38"
+    assert row.price_min_cents == 3800
+    assert row.unit == "份"
 
 
 # ---------------------------------------------------------------------------

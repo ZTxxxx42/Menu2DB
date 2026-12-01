@@ -51,6 +51,8 @@
 3. **人工校对**：网页左图右表，低置信/异常/双读冲突行高亮，可增删改。
 4. **确认入库**：勾选"已核对"后事务写入数据库；随后下载交付包（仅含 `items` 单表的 `.db`、三种方言 SQL、CSV/XLSX、manifest）。
 
+价格列统一为数字文本（如 `38`、`30-40`、`时价`、`免费`），单位与货币分别记录在 `unit` / `currency` 字段，起价用 `price_kind=from`；「价格原文」列已更名为「价格」。
+
 价目表跨行业、字段不统一，数据模型采用通用核心字段**+ `extra` JSON 扩展列**，不为任何行业写死。
 
 ## 结构化模型可选
@@ -95,7 +97,7 @@ manifest.json
 | `name` | 名称 |
 | `spec` | 规格 |
 | `description` | 备注 |
-| `price_text` | 价格原文，始终保留 |
+| `price_text` | 规范化价格文本，统一为数字形式：`38`、`30-40`、`时价`、`免费`；单位与货币见 `unit`、`currency` |
 | `price_kind` | 价格类型：`fixed` / `range` / `from` / `market` / `free` / `unknown` |
 | `price_min_cents` | 最低价，整数分（元 × 100） |
 | `price_max_cents` | 最高价，整数分（元 × 100） |
@@ -105,7 +107,7 @@ manifest.json
 | `extra` | JSON 文本，行业扩展字段；导出 CSV/XLSX 时拍平为 `extra.*` 列 |
 | `source_page_index` | 来源页码 |
 
-`data/items.csv` 与 `data/items.xlsx` 的列：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码，外加按实际数据展开的 `extra.*` 扩展列；不再包含「置信度」列。`manifest.json` 记录批次信息、schema 版本、文件清单与 `table_counts`，其中 `table_counts` 只有 `items` 一项。
+`data/items.csv` 与 `data/items.xlsx` 的列：分类、名称、规格、价格（原「价格原文」）、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码，外加按实际数据展开的 `extra.*` 扩展列；不再包含「置信度」列。`manifest.json` 记录批次信息、schema 版本、文件清单与 `table_counts`，其中 `table_counts` 只有 `items` 一项。
 
 与旧版交付包的差异：旧包会带出 `batches`、`pages`、`categories`、`draft_items` 等应用内部表，以及 `original_name`、`raw_ocr`、`confidence`、`warnings` 等内部字段；新版只导出校对确认后的 `items`。若目标库导入过旧版包，**建议删除旧表或换一个空库重建**后再导入新版脚本，避免残留内部表与旧结构。
 

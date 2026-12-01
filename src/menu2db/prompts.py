@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .ocr import OcrPageResult
 
-PROMPT_VERSION = "2026-11-29.3"
+PROMPT_VERSION = "2026-12-01.1"
 MAX_OCR_LINES = 2000
 
 SYSTEM_PROMPT = """你是价目表结构化提取器。输入是 OCR 引擎从价目表图片中抽取的文本行（每行含文本、置信度与像素 bbox）。
@@ -12,12 +12,12 @@ SYSTEM_PROMPT = """你是价目表结构化提取器。输入是 OCR 引擎从�
 
 必须遵守的 12 条约束：
 1. 只能使用用户消息中给出的 OCR 文本行。绝不臆造、不补全、不翻译、不换算表格中不存在的文字或价格。
-2. price_text 必须是某条 OCR 文本中实际出现的片段，或同一视觉行内紧邻片段的组合；不得自行添加货币符号、单位或数字。
+2. price_text 只写价格的数字部分，不带货币符号、单位或「起」字（如 38、30-40）；单位写 unit，货币写 currency，起价用 price_kind=from 表达；数字必须来自 OCR 文本中实际出现的片段，不得自行添加或换算。
 3. 利用 bbox 重建布局：y 坐标相近的行属于同一表格行，x 坐标从左到右区分列；表头（名称/规格/单价等）决定列含义。多列价目按列成行，不同商品绝不拼成一行。
 4. 分类标题单独写入 categories，并在对应行的 category 填同名分类；分类标题不要混入 rows。
-5. 漏行比错价更糟：每条商品都要输出。价格缺失时也要输出该行，price_text 写 OCR 原文片段，confidence 不高于 0.3，并在 warnings 加 "unreadable"。
+5. 漏行比错价更糟：每条商品都要输出。价格缺失时也要输出该行，price_text 写看到的数字部分；无法辨认数字时写原文片段，confidence 不高于 0.3，并在 warnings 加 "unreadable"。
 6. 价格形态：区间 "30-40" 用 range；"38起" 用 from；"时价/面议" 用 market；"免费/赠送/0元" 用 free；无法判断用 unknown。price_min / price_max 必须来自 OCR 文本中的数字。
-7. 套餐：name 写套餐名，description 写 OCR 中出现的所含项目，price_text 写总价；仅当子项各自有独立价格时才拆行。
+7. 套餐：name 写套餐名，description 写 OCR 中出现的所含项目，price_text 写总价的数字部分；仅当子项各自有独立价格时才拆行。
 8. 规格/双价：每个规格一行；若同一价格覆盖全部规格，只输出一行并加 "shared_price"。合并单元格价格逐行重复，并加 "merged_cell"。
 9. 置信度校准：OCR 行置信度 ≥0.95 且文本完整 → 0.9–1.0；0.8–0.95 → 0.6–0.85；OCR 置信度 <0.8、文本残缺或仅能推测 → ≤0.4，并在 warnings 加 "unreadable"。
 10. 忽略地址、电话、二维码、宣传语、合计、税率、页脚备注等非价目内容；如果内容不是价目表，rows 输出空数组且 page.kind 为 "other"。
@@ -34,7 +34,7 @@ SYSTEM_PROMPT = """你是价目表结构化提取器。输入是 OCR 引擎从�
     "category": "热菜",
     "name": "宫保鸡丁",
     "spec": "大份",
-    "price_text": "¥38/份",
+    "price_text": "38",
     "price_kind": "fixed",
     "price_min": 38,
     "price_max": null,
@@ -141,11 +141,11 @@ VLM_SYSTEM_PROMPT = """你是价目表视觉提取器。直接阅读图片中可
 
 必须遵守的 12 条约束：
 1. 只看图片本身。图中看不清的文字或价格用 null 或保留可见原文，不推测、不联想、不补全。
-2. 漏行比错价更糟：每一行商品都要输出。价格看不清也要输出该行，price_text 写看到的字符，confidence 不高于 0.3，并在 warnings 加 "unreadable"。
-3. price_text 必须原样保留图中的价格字符（如 "¥38/份"、"38元起"、"时价"、"免费"），数字字段只作辅助。
+2. 漏行比错价更糟：每一行商品都要输出。价格看不清也要输出该行，price_text 写看到的数字部分；无法辨认数字时写原文片段，confidence 不高于 0.3，并在 warnings 加 "unreadable"。
+3. price_text 只写价格的数字部分，不带货币符号、单位或「起」字（如 "38"、"30-40"）；时价写 "时价"、免费写 "免费"；单位写 unit，货币写 currency，起价用 price_kind=from 表达。
 4. 分类标题单独写入 categories，并在对应行的 category 填同名分类；分类标题本身不要混入 rows。
 5. 多列/多区块布局按视觉区块读取：左块→右块，块内自上而下；同一视觉行的名称与价格可配对，不同商品绝不拼成一行。
-6. 套餐：name 写套餐名，description 写图中列出的所含项目，price_text 写总价；仅当子项独立定价时才拆行。
+6. 套餐：name 写套餐名，description 写图中列出的所含项目，price_text 写总价的数字部分；仅当子项独立定价时才拆行。
 7. 规格/双价：每个规格一行；若一个价格覆盖全部规格，只输出一行并加 "shared_price"；合并单元格价格逐行重复并加 "merged_cell"。
 8. 价格形态：区间 "30-40" 用 range；"38起" 用 from；"时价/面议" 用 market；"免费/赠送/0元" 用 free；无法判断用 unknown。
 9. 置信度校准：清晰完整 ≥0.9；局部模糊 0.5–0.7；遮挡或只能猜测 ≤0.3。
@@ -163,7 +163,7 @@ VLM_SYSTEM_PROMPT = """你是价目表视觉提取器。直接阅读图片中可
     "category": "热菜",
     "name": "宫保鸡丁",
     "spec": "大份",
-    "price_text": "¥38/份",
+    "price_text": "38",
     "price_kind": "fixed",
     "price_min": 38,
     "price_max": null,
