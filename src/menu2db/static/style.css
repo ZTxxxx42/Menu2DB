@@ -1739,7 +1739,7 @@ body[data-page="review"] {
   flex-wrap: wrap;
   margin-top: -2px;
 }
-/* 建议模型 chips：datalist 会按当前输入过滤，这里给一个不筛选的完整入口 */
+/* 建议模型 chips：模型选择的唯一可见列表，点击填入输入框 */
 .settings-model-chips {
   display: flex;
   flex-wrap: wrap;

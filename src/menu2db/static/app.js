@@ -846,14 +846,11 @@
     const modelInput = make('input');
     modelInput.type = 'text';
     modelInput.id = 'ms-model';
-    modelInput.setAttribute('list', 'ms-models');
     modelInput.autocomplete = 'off';
     modelInput.spellcheck = false;
     modelInput.placeholder = '例如 deepseek-chat';
     modelInput.value = current.model || '';
-    const modelList = make('datalist');
-    modelList.id = 'ms-models';
-    // 输入框已有值时浏览器会按值过滤 datalist，选项看起来很少；chips 提供不筛选的完整入口。
+    // 不再使用原生 datalist（其选项只能显示 id），统一由下方 chips 提供完整模型入口。
     const modelChips = make('div', 'settings-model-chips');
     modelChips.id = 'ms-model-chips';
     modelChips.setAttribute('role', 'group');
@@ -862,7 +859,7 @@
     const modelField = make('div', 'field');
     const modelLabel = make('label', 'field-label', '模型');
     modelLabel.htmlFor = 'ms-model';
-    modelField.append(modelLabel, modelInput, modelList, modelChips, modelHint);
+    modelField.append(modelLabel, modelInput, modelChips, modelHint);
     root.append(modelField);
 
     const modelTools = make('div', 'settings-model-tools');
@@ -918,7 +915,6 @@
     }
 
     function fillModels(models) {
-      clear(modelList);
       clear(modelChips);
       const seen = new Set();
       for (const model of models || []) {
@@ -928,13 +924,6 @@
         const value = String(rawValue);
         if (seen.has(value)) continue;
         seen.add(value);
-
-        const option = document.createElement('option');
-        option.value = value;
-        if (typeof model === 'object' && model.label && model.label !== model.id) {
-          option.label = String(model.label);
-        }
-        modelList.append(option);
 
         const label = typeof model === 'object' ? String(model.label || value) : value;
         const chip = make('button', 'model-chip', label);
