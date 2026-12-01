@@ -865,10 +865,16 @@
     modelInput.value = current.model || '';
     const modelList = make('datalist');
     modelList.id = 'ms-models';
+    // 输入框已有值时浏览器会按值过滤 datalist，选项看起来很少；chips 提供不筛选的完整入口。
+    const modelChips = make('div', 'settings-model-chips');
+    modelChips.id = 'ms-model-chips';
+    modelChips.setAttribute('role', 'group');
+    modelChips.setAttribute('aria-label', '建议模型');
     const modelHint = make('span', 'field-hint', '');
-    const modelField = make('label', 'field');
-    modelField.append(make('span', 'field-label', '模型'));
-    modelField.append(modelInput, modelList, modelHint);
+    const modelField = make('div', 'field');
+    const modelLabel = make('label', 'field-label', '模型');
+    modelLabel.htmlFor = 'ms-model';
+    modelField.append(modelLabel, modelInput, modelList, modelChips, modelHint);
     root.append(modelField);
 
     const modelTools = make('div', 'settings-model-tools');
@@ -914,20 +920,59 @@
       return presets.find((preset) => preset && String(preset.id) === String(id)) || null;
     }
 
+    function syncModelChips() {
+      const value = modelInput.value.trim();
+      for (const chip of modelChips.querySelectorAll('.model-chip')) {
+        const active = chip.dataset.modelId === value;
+        chip.classList.toggle('is-active', active);
+        chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+
     function fillModels(models) {
       clear(modelList);
+      clear(modelChips);
+      const seen = new Set();
       for (const model of models || []) {
         if (model == null) continue;
-        const value = typeof model === 'object' ? model.id : model;
-        if (value == null || value === '') continue;
+        const rawValue = typeof model === 'object' ? model.id : model;
+        if (rawValue == null || rawValue === '') continue;
+        const value = String(rawValue);
+        if (seen.has(value)) continue;
+        seen.add(value);
+
         const option = document.createElement('option');
-        option.value = String(value);
+        option.value = value;
         if (typeof model === 'object' && model.label && model.label !== model.id) {
           option.label = String(model.label);
         }
         modelList.append(option);
+
+        const label = typeof model === 'object' ? String(model.label || value) : value;
+        const chip = make('button', 'model-chip', label);
+        chip.type = 'button';
+        chip.dataset.modelId = value;
+        chip.title = value;
+        chip.setAttribute('aria-pressed', 'false');
+        const vision = (typeof model === 'object' && model.vision === true) ||
+          /（视觉）|\(视觉\)/.test(label);
+        if (vision) chip.classList.add('is-vision');
+        if (/（未确认）|\(未确认\)/.test(label)) chip.classList.add('is-unconfirmed');
+        chip.addEventListener('click', () => {
+          modelInput.value = value;
+          modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+          modelInput.dispatchEvent(new Event('change', { bubbles: true }));
+          syncModelChips();
+        });
+        modelChips.append(chip);
       }
+      if (!seen.size) {
+        modelChips.append(make('div', 'settings-model-chips-empty', '暂无可选模型，可直接输入模型名'));
+      }
+      syncModelChips();
     }
+
+    modelInput.addEventListener('input', syncModelChips);
 
     async function refreshModelList(quiet = false) {
       const provider = providerSelect.value;
@@ -949,6 +994,7 @@
         const message = (response && response.message) || `可用模型 ${models.length} 个`;
         modelsStatus.textContent = message;
         if (!modelInput.value && models.length) modelInput.value = String(models[0].id || models[0]);
+        syncModelChips();
       } catch (err) {
         modelsStatus.textContent = `刷新失败：${err.message || '未知错误'}`;
       } finally {
@@ -1009,6 +1055,7 @@
       }
       updateKeyHint();
       updatePresetHints();
+      syncModelChips();
     }
 
     providerSelect.addEventListener('change', () => {

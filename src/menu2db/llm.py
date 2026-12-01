@@ -1301,7 +1301,7 @@ def discover_models(
         label = str(metadata.get("name") or model_id)
         if vision:
             label = f"{label}（视觉）"
-        discovered.append({"id": model_id, "label": label, "vision": vision})
+        discovered.append({"id": model_id, "label": label, "vision": vision, "source": "api"})
     if not discovered:
         return {
             "ok": False,
@@ -1309,11 +1309,28 @@ def discover_models(
             "source": "preset",
             "message": "服务商返回的模型列表为空，已显示内置清单",
         }
+
+    # 服务商 /models 可能只列当前在售型号；把内置建议里未被返回的追加到末尾，
+    # 标注「（未确认）」供用户主动尝试。
+    api_ids = {str(item["id"]) for item in discovered}
+    suggestions = [
+        {
+            "id": item["id"],
+            "label": f"{item['label']}（未确认）",
+            "vision": item["vision"],
+            "source": "preset",
+        }
+        for item in fallback
+        if str(item["id"]) not in api_ids
+    ]
+    message = f"已从 {effective.label} 拉取 {len(discovered)} 个模型"
+    if suggestions:
+        message += f"；另附 {len(suggestions)} 个内置建议（未在服务商列表，可能已下线）"
     return {
         "ok": True,
-        "models": discovered,
+        "models": discovered + suggestions,
         "source": "api",
-        "message": f"已从 {effective.label} 拉取 {len(discovered)} 个模型",
+        "message": message,
     }
 
 

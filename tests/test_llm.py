@@ -183,6 +183,14 @@ def test_supports_vision_heuristic(provider, model, expected):
     assert llm.supports_vision(provider, model) is expected
 
 
+def _discover_ids(result):
+    return {item["id"] for item in result["models"]}
+
+
+def _assert_no_unconfirmed(result):
+    assert all("（未确认）" not in item["label"] for item in result["models"])
+
+
 def test_discover_models_from_provider_api(tmp_path, monkeypatch):
     settings = _settings(tmp_path, llm_api_key="sk-test")
 
@@ -208,8 +216,26 @@ def test_discover_models_from_provider_api(tmp_path, monkeypatch):
     )
     assert result["ok"] is True
     assert result["source"] == "api"
+    by_id = {item["id"]: item for item in result["models"]}
+    # API 返回项 + 内置清单中未被返回的型号（追加到末尾并标记未确认）。
+    assert {"deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"} <= set(by_id)
+    assert by_id["deepseek-flash"]["source"] == "api"
+    assert by_id["deepseek-v4-pro"]["source"] == "api"
+    assert "（未确认）" not in by_id["deepseek-flash"]["label"]
+    assert "（未确认）" not in by_id["deepseek-v4-pro"]["label"]
+    assert by_id["deepseek-chat"]["source"] == "preset"
+    assert by_id["deepseek-reasoner"]["source"] == "preset"
+    assert by_id["deepseek-chat"]["label"].endswith("（未确认）")
+    assert by_id["deepseek-reasoner"]["label"].endswith("（未确认）")
+    assert isinstance(result["message"], str) and result["message"]
+    # 追加项沿用启发式视觉判断（deepseek-chat/reasoner 为纯文本）。
     vision = {item["id"]: item["vision"] for item in result["models"]}
-    assert vision == {"deepseek-flash": True, "deepseek-v4-pro": False}
+    assert vision == {
+        "deepseek-flash": True,
+        "deepseek-v4-pro": False,
+        "deepseek-chat": False,
+        "deepseek-reasoner": False,
+    }
 
 
 def test_discover_models_falls_back_without_provider_api(tmp_path):
@@ -218,6 +244,42 @@ def test_discover_models_falls_back_without_provider_api(tmp_path):
     assert result["ok"] is True
     assert result["source"] == "preset"
     assert any(item["id"] == "glm-5.3" for item in result["models"])
+    # 回退时展示完整内置清单，不应出现「（未确认）」标记。
+    assert _discover_ids(result) == {option["id"] for option in llm.model_options("zhipu", None)}
+    _assert_no_unconfirmed(result)
+
+
+def test_discover_models_fallback_variants_keep_full_preset(tmp_path, monkeypatch):
+    full_ids = {option["id"] for option in llm.model_options("deepseek", None)}
+
+    # 401：服务商拒绝，回退完整内置清单。
+    _install_mock(monkeypatch, lambda request: httpx.Response(401, text="unauthorized"))
+    settings = _settings(tmp_path, llm_api_key="sk-test")
+    result = llm.discover_models(
+        settings, provider="deepseek", model="deepseek-flash", api_key="sk-test"
+    )
+    assert result["ok"] is False
+    assert result["source"] == "preset"
+    assert _discover_ids(result) == full_ids
+    _assert_no_unconfirmed(result)
+
+    # 空列表：服务商返回空，回退完整内置清单。
+    _install_mock(monkeypatch, lambda request: httpx.Response(200, json={"data": []}))
+    result = llm.discover_models(
+        settings, provider="deepseek", model="deepseek-flash", api_key="sk-test"
+    )
+    assert result["ok"] is False
+    assert result["source"] == "preset"
+    assert _discover_ids(result) == full_ids
+    _assert_no_unconfirmed(result)
+
+    # 无 Key：不发请求，直接回退完整内置清单。
+    no_key = _settings(tmp_path, llm_api_key="")
+    result = llm.discover_models(no_key, provider="deepseek", model="deepseek-flash")
+    assert result["ok"] is True
+    assert result["source"] == "preset"
+    assert _discover_ids(result) == full_ids
+    _assert_no_unconfirmed(result)
 
 
 def test_settings_file_persistence_and_key_retention(tmp_path):
