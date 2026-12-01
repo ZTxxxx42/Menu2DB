@@ -90,8 +90,78 @@ def test_presets_include_capabilities(tmp_path):
     assert "qwen4-max" in presets["qwen"]["vision_models"]
     assert presets["moonshot"]["supports_vision"] is True
     assert presets["ollama"]["requires_key"] is False
+    # 扩充历史型号后，能力标记不应被削弱。
+    assert presets["qwen"]["supports_vision"] is True
+    assert presets["zhipu"]["supports_vision"] is True
+    assert presets["openai"]["supports_vision"] is True
+    assert presets["anthropic"]["supports_vision"] is True
+    assert "qwen-vl-max" in presets["qwen"]["models"]
+    assert "glm-4v-plus" in presets["zhipu"]["models"]
+    assert "gpt-4o" in presets["openai"]["models"]
+    assert "claude-sonnet-4-5" in presets["anthropic"]["models"]
     for preset in presets.values():
         assert "api_key" not in preset
+
+
+# (provider, 新增历史型号, 仍居首位的最新型号)
+HISTORY_MODELS = [
+    ("deepseek", ("deepseek-chat", "deepseek-reasoner"), "deepseek-flash"),
+    ("qwen", ("qwen-max", "qwen-plus", "qwen-turbo", "qwen-vl-max", "qwen-vl-plus"), "qwen4-max"),
+    (
+        "zhipu",
+        ("glm-4-plus", "glm-4-air", "glm-4-flash", "glm-4v-plus", "glm-4v-flash"),
+        "glm-5.3",
+    ),
+    (
+        "moonshot",
+        ("moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-latest"),
+        "kimi-k3.1-pro",
+    ),
+    (
+        "openai",
+        ("gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3", "o4-mini"),
+        "gpt-6.2-astra",
+    ),
+    (
+        "anthropic",
+        ("claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"),
+        "claude-opus-5-5",
+    ),
+    (
+        "ollama",
+        ("deepseek-ocr:3b", "qwen2.5vl:3b", "llama3.2-vision:11b"),
+        "qwen3-vl:8b",
+    ),
+]
+
+
+@pytest.mark.parametrize("provider,added,latest", HISTORY_MODELS)
+def test_presets_include_history_models(tmp_path, provider, added, latest):
+    settings = _settings(tmp_path, llm_provider="fake")
+    presets = {preset["id"]: preset for preset in llm.public_presets(settings)}
+    models = presets[provider]["models"]
+    # 最新型号仍在首位，历史型号追加在其后且不重复。
+    assert models[0] == latest
+    assert set(added) <= set(models)
+    assert len(models) == len(set(models))
+
+
+def test_model_options_marks_vision_and_labels():
+    qwen = {option["id"]: option for option in llm.model_options("qwen", None)}
+    assert qwen["qwen-vl-max"]["vision"] is True
+    assert qwen["qwen-vl-max"]["label"].endswith("（视觉）")
+    assert qwen["qwen-plus"]["vision"] is False
+    assert qwen["qwen-plus"]["label"] == "qwen-plus"
+
+    deepseek = {option["id"]: option for option in llm.model_options("deepseek", None)}
+    assert deepseek["deepseek-chat"]["vision"] is False
+    assert deepseek["deepseek-chat"]["label"] == "deepseek-chat"
+    assert deepseek["deepseek-reasoner"]["vision"] is False
+    assert deepseek["deepseek-reasoner"]["label"] == "deepseek-reasoner"
+
+    ollama = {option["id"]: option for option in llm.model_options("ollama", None)}
+    assert ollama["deepseek-ocr:3b"]["vision"] is True
+    assert ollama["deepseek-ocr:3b"]["label"].endswith("（视觉）")
 
 
 @pytest.mark.parametrize(

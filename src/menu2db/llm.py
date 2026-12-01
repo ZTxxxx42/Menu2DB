@@ -53,13 +53,20 @@ class LLMPreset:
     vision_models: tuple[str, ...] = ()
 
 
+# 内置清单是「建议 + 无 Key/接口不可用时的回退」：models[0] 即默认模型，
+# 实际可用模型以服务商 /models 返回为准，用户也可手输任意模型名。
 LLM_PRESETS: dict[str, LLMPreset] = {
     "deepseek": LLMPreset(
         "deepseek",
         "DeepSeek",
         PROTOCOL_OPENAI,
         "https://api.deepseek.com",
-        ("deepseek-flash", "deepseek-v4-pro"),
+        (
+            "deepseek-flash",
+            "deepseek-v4-pro",
+            "deepseek-chat",
+            "deepseek-reasoner",
+        ),
         True,
         supports_vision=True,
         vision_models=("deepseek-flash",),
@@ -69,37 +76,86 @@ LLM_PRESETS: dict[str, LLMPreset] = {
         "通义千问",
         PROTOCOL_OPENAI,
         "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        ("qwen4-max", "qwen3.7-plus", "qwen3.8-flash", "qwen3.5-ocr"),
+        (
+            "qwen4-max",
+            "qwen3.7-plus",
+            "qwen3.8-flash",
+            "qwen3.5-ocr",
+            "qwen-max",
+            "qwen-plus",
+            "qwen-turbo",
+            "qwen-vl-max",
+            "qwen-vl-plus",
+        ),
         True,
         supports_vision=True,
-        vision_models=("qwen4-max", "qwen3.7-plus", "qwen3.8-omni-flash"),
+        vision_models=(
+            "qwen4-max",
+            "qwen3.7-plus",
+            "qwen3.8-omni-flash",
+            "qwen-vl-max",
+            "qwen-vl-plus",
+        ),
     ),
     "zhipu": LLMPreset(
         "zhipu",
         "智谱 GLM",
         PROTOCOL_OPENAI,
         "https://open.bigmodel.cn/api/paas/v4",
-        ("glm-5.3", "glm-4.7", "glm-4.7-flashx"),
+        (
+            "glm-5.3",
+            "glm-4.7",
+            "glm-4.7-flashx",
+            "glm-4-plus",
+            "glm-4-air",
+            "glm-4-flash",
+            "glm-4v-plus",
+            "glm-4v-flash",
+        ),
         True,
         supports_vision=True,
-        vision_models=("glm-5.3-flash", "glm-4.6v"),
+        vision_models=(
+            "glm-5.3-flash",
+            "glm-4.6v",
+            "glm-4v-plus",
+            "glm-4v-flash",
+        ),
     ),
     "moonshot": LLMPreset(
         "moonshot",
         "Moonshot Kimi",
         PROTOCOL_OPENAI,
         "https://api.moonshot.cn/v1",
-        ("kimi-k3.1-pro", "kimi-k3", "kimi-k3.1-pro-highspeed"),
+        (
+            "kimi-k3.1-pro",
+            "kimi-k3",
+            "kimi-k3.1-pro-highspeed",
+            "moonshot-v1-8k",
+            "moonshot-v1-32k",
+            "moonshot-v1-128k",
+            "kimi-latest",
+        ),
         True,
         supports_vision=True,
-        vision_models=("kimi-k3.1-pro", "kimi-k3"),
+        vision_models=("kimi-k3.1-pro", "kimi-k3", "kimi-latest"),
     ),
     "openai": LLMPreset(
         "openai",
         "OpenAI",
         PROTOCOL_OPENAI,
         "https://api.openai.com/v1",
-        ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"),
+        (
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "gpt-4.1",
+            "gpt-4.1-mini",
+            "o3",
+            "o4-mini",
+        ),
         True,
         supports_vision=True,
         vision_models=(
@@ -107,6 +163,12 @@ LLM_PRESETS: dict[str, LLMPreset] = {
             "gpt-6.2-sol",
             "gpt-6.1-terra",
             "gpt-6-luna",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "gpt-4.1",
+            "gpt-4.1-mini",
+            "o3",
+            "o4-mini",
         ),
     ),
     "ollama": LLMPreset(
@@ -114,17 +176,41 @@ LLM_PRESETS: dict[str, LLMPreset] = {
         "Ollama（本地）",
         PROTOCOL_OPENAI,
         "http://127.0.0.1:11434/v1",
-        ("qwen3-vl:8b", "qwen2.5vl:7b", "gemma3:12b", "minicpm-v:8b"),
+        (
+            "qwen3-vl:8b",
+            "qwen2.5vl:7b",
+            "gemma3:12b",
+            "minicpm-v:8b",
+            "deepseek-ocr:3b",
+            "qwen2.5vl:3b",
+            "llama3.2-vision:11b",
+        ),
         False,
         supports_vision=True,
-        vision_models=("qwen3-vl:8b", "qwen2.5vl:7b", "gemma3:12b", "minicpm-v:8b", "llama3.2-vision:11b"),
+        vision_models=(
+            "qwen3-vl:8b",
+            "qwen2.5vl:7b",
+            "gemma3:12b",
+            "minicpm-v:8b",
+            "llama3.2-vision:11b",
+            "deepseek-ocr:3b",
+            "qwen2.5vl:3b",
+        ),
     ),
     "anthropic": LLMPreset(
         "anthropic",
         "Anthropic",
         PROTOCOL_ANTHROPIC,
         "https://api.anthropic.com",
-        ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"),
+        (
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-sonnet-4-5",
+            "claude-opus-4-1",
+            "claude-haiku-4-5",
+        ),
         True,
         supports_vision=True,
         vision_models=(
@@ -132,6 +218,9 @@ LLM_PRESETS: dict[str, LLMPreset] = {
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
             "claude-fable-5-2",
+            "claude-sonnet-4-5",
+            "claude-opus-4-1",
+            "claude-haiku-4-5",
         ),
     ),
     "custom": LLMPreset(
@@ -1112,10 +1201,12 @@ def model_options(provider: str, current: str | None = None) -> list[dict[str, o
     ids = list(preset.models) if preset else []
     if current and current.strip() and current.strip() not in ids:
         ids.insert(0, current.strip())
-    return [
-        {"id": model_id, "label": model_id, "vision": supports_vision(provider, model_id)}
-        for model_id in ids
-    ]
+    options: list[dict[str, object]] = []
+    for model_id in ids:
+        vision = supports_vision(provider, model_id)
+        label = f"{model_id}（视觉）" if vision else model_id
+        options.append({"id": model_id, "label": label, "vision": vision})
+    return options
 
 
 def discover_models(
@@ -1206,13 +1297,11 @@ def discover_models(
         if not model_id or model_id in seen:
             continue
         seen.add(model_id)
-        discovered.append(
-            {
-                "id": model_id,
-                "label": str(metadata.get("name") or model_id),
-                "vision": _discovered_vision(effective.provider, model_id, metadata),
-            }
-        )
+        vision = _discovered_vision(effective.provider, model_id, metadata)
+        label = str(metadata.get("name") or model_id)
+        if vision:
+            label = f"{label}（视觉）"
+        discovered.append({"id": model_id, "label": label, "vision": vision})
     if not discovered:
         return {
             "ok": False,

@@ -63,7 +63,8 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 - `/api/config` 的 `extraction` 给出模式目录，`llm.presets[].supports_text/supports_vision` 给出模型能力；前端据此启用/禁用模式。
 
 - `/api/settings/ocr` 的选项包括 PP-OCRv6、PaddleOCR-VL-1.6、Qwen3-VL/DeepSeek-OCR（Ollama）与自定义 OpenAI 兼容 OCR。PaddleOCR-VL-1.6 与 PP-OCRv6 共用本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；PaddleOCR-VL-1.6 约 1.9GB 的模型需用户先手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，未缓存时该选项 `available` 为 `false`，识别直接报错而不会自动下载。它仅用于 `ocr_llm` / `dual` 的文字识别，不影响 `vlm` 模式。PP-OCRv6 仍由 Paddle 在首次使用时自动下载模型。图片是否出本机取决于所选引擎；Key 仅存本机且不回显。
-- 结构化模型的可用模型清单优先来自服务商 `/models`，失败或无接口时使用内置清单。
+- 结构化模型内置清单：`/api/config` 的 `presets[].models` 与 `POST /api/settings/llm/models` 的 `models[]` 在无服务商列表时使用，覆盖各服务商当前主力型号与常见历史型号，不保证与厂商实时一致；视觉型号的 `label` 带「（视觉）」后缀，`id` 保持模型原名不变。
+- 配置 Key 后，`POST /api/settings/llm/models` 优先返回服务商 `/models` 的实际列表，以下拉结果为准；未配置 Key、服务商无该接口（如智谱）或拉取失败时回退内置清单。模型名也允许手输任意值。
 
 - 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
 - 交付包只导出业务表 `items`，无外键、无其他表；应用内部的 `batches` / `pages` / `categories` / `draft_items` 仅存于 Menu2DB 自身数据库，不进入交付包。`items` 字段按序为：`id`、`category_name`、`name`、`spec`、`description`、`price_text`、`price_kind`、`price_min_cents`、`price_max_cents`、`currency`、`unit`、`sort_order`、`extra`、`source_page_index`。
