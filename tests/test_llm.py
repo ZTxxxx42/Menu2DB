@@ -95,43 +95,49 @@ def test_presets_include_capabilities(tmp_path):
     assert presets["zhipu"]["supports_vision"] is True
     assert presets["openai"]["supports_vision"] is True
     assert presets["anthropic"]["supports_vision"] is True
-    assert "qwen-vl-max" in presets["qwen"]["models"]
     assert "glm-4v-plus" in presets["zhipu"]["models"]
     assert "gpt-4o" in presets["openai"]["models"]
-    assert "claude-sonnet-4-5" in presets["anthropic"]["models"]
+    assert "claude-haiku-4-5" in presets["anthropic"]["models"]
     for preset in presets.values():
         assert "api_key" not in preset
 
 
-# (provider, 新增历史型号, 仍居首位的最新型号)
+# (provider, 官方仍可用的历史型号, 仍居首位的最新型号)
 HISTORY_MODELS = [
-    ("deepseek", ("deepseek-chat", "deepseek-reasoner"), "deepseek-flash"),
-    ("qwen", ("qwen-max", "qwen-plus", "qwen-turbo", "qwen-vl-max", "qwen-vl-plus"), "qwen4-max"),
+    ("qwen", ("qwen-max", "qwen-plus"), "qwen4-max"),
     (
         "zhipu",
         ("glm-4-plus", "glm-4-air", "glm-4-flash", "glm-4v-plus", "glm-4v-flash"),
         "glm-5.3",
     ),
     (
-        "moonshot",
-        ("moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k", "kimi-latest"),
-        "kimi-k3.1-pro",
-    ),
-    (
         "openai",
-        ("gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3", "o4-mini"),
+        ("gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini"),
         "gpt-6.2-astra",
     ),
-    (
-        "anthropic",
-        ("claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"),
-        "claude-opus-5-5",
-    ),
+    ("anthropic", ("claude-haiku-4-5",), "claude-opus-5-5"),
     (
         "ollama",
         ("deepseek-ocr:3b", "qwen2.5vl:3b", "llama3.2-vision:11b"),
         "qwen3-vl:8b",
     ),
+]
+
+# 按官方可用性核实后裁撤的型号，不应再出现在任何清单中。
+RETIRED_MODELS = [
+    ("openai", "o4-mini"),
+    ("openai", "o3"),
+    ("anthropic", "claude-sonnet-4-5"),
+    ("anthropic", "claude-opus-4-1"),
+    ("deepseek", "deepseek-chat"),
+    ("deepseek", "deepseek-reasoner"),
+    ("qwen", "qwen-turbo"),
+    ("qwen", "qwen-vl-max"),
+    ("qwen", "qwen-vl-plus"),
+    ("moonshot", "moonshot-v1-8k"),
+    ("moonshot", "moonshot-v1-32k"),
+    ("moonshot", "moonshot-v1-128k"),
+    ("moonshot", "kimi-latest"),
 ]
 
 
@@ -146,18 +152,20 @@ def test_presets_include_history_models(tmp_path, provider, added, latest):
     assert len(models) == len(set(models))
 
 
+@pytest.mark.parametrize("provider,retired", RETIRED_MODELS)
+def test_retired_models_removed(tmp_path, provider, retired):
+    settings = _settings(tmp_path, llm_provider="fake")
+    presets = {preset["id"]: preset for preset in llm.public_presets(settings)}
+    assert retired not in presets[provider]["models"]
+    assert retired not in presets[provider]["vision_models"]
+
+
 def test_model_options_marks_vision_and_labels():
     qwen = {option["id"]: option for option in llm.model_options("qwen", None)}
-    assert qwen["qwen-vl-max"]["vision"] is True
-    assert qwen["qwen-vl-max"]["label"].endswith("（视觉）")
+    assert qwen["qwen4-max"]["vision"] is True
+    assert qwen["qwen4-max"]["label"].endswith("（视觉）")
     assert qwen["qwen-plus"]["vision"] is False
     assert qwen["qwen-plus"]["label"] == "qwen-plus"
-
-    deepseek = {option["id"]: option for option in llm.model_options("deepseek", None)}
-    assert deepseek["deepseek-chat"]["vision"] is False
-    assert deepseek["deepseek-chat"]["label"] == "deepseek-chat"
-    assert deepseek["deepseek-reasoner"]["vision"] is False
-    assert deepseek["deepseek-reasoner"]["label"] == "deepseek-reasoner"
 
     ollama = {option["id"]: option for option in llm.model_options("ollama", None)}
     assert ollama["deepseek-ocr:3b"]["vision"] is True

@@ -55,18 +55,15 @@ class LLMPreset:
 
 # 内置清单是「建议 + 无 Key/接口不可用时的回退」：models[0] 即默认模型，
 # 实际可用模型以服务商 /models 返回为准，用户也可手输任意模型名。
+# 清单已按 2026-12 官方可用性核实（见 docs/research/model-availability-2026-12.md），
+# 仅保留当前或明确仍可用的型号。
 LLM_PRESETS: dict[str, LLMPreset] = {
     "deepseek": LLMPreset(
         "deepseek",
         "DeepSeek",
         PROTOCOL_OPENAI,
         "https://api.deepseek.com",
-        (
-            "deepseek-flash",
-            "deepseek-v4-pro",
-            "deepseek-chat",
-            "deepseek-reasoner",
-        ),
+        ("deepseek-flash", "deepseek-v4-pro"),
         True,
         supports_vision=True,
         vision_models=("deepseek-flash",),
@@ -83,19 +80,10 @@ LLM_PRESETS: dict[str, LLMPreset] = {
             "qwen3.5-ocr",
             "qwen-max",
             "qwen-plus",
-            "qwen-turbo",
-            "qwen-vl-max",
-            "qwen-vl-plus",
         ),
         True,
         supports_vision=True,
-        vision_models=(
-            "qwen4-max",
-            "qwen3.7-plus",
-            "qwen3.8-omni-flash",
-            "qwen-vl-max",
-            "qwen-vl-plus",
-        ),
+        vision_models=("qwen4-max", "qwen3.7-plus", "qwen3.8-omni-flash"),
     ),
     "zhipu": LLMPreset(
         "zhipu",
@@ -114,30 +102,17 @@ LLM_PRESETS: dict[str, LLMPreset] = {
         ),
         True,
         supports_vision=True,
-        vision_models=(
-            "glm-5.3-flash",
-            "glm-4.6v",
-            "glm-4v-plus",
-            "glm-4v-flash",
-        ),
+        vision_models=("glm-5.3-flash", "glm-4.6v", "glm-4v-plus", "glm-4v-flash"),
     ),
     "moonshot": LLMPreset(
         "moonshot",
         "Moonshot Kimi",
         PROTOCOL_OPENAI,
         "https://api.moonshot.cn/v1",
-        (
-            "kimi-k3.1-pro",
-            "kimi-k3",
-            "kimi-k3.1-pro-highspeed",
-            "moonshot-v1-8k",
-            "moonshot-v1-32k",
-            "moonshot-v1-128k",
-            "kimi-latest",
-        ),
+        ("kimi-k3.1-pro", "kimi-k3", "kimi-k3.1-pro-highspeed"),
         True,
         supports_vision=True,
-        vision_models=("kimi-k3.1-pro", "kimi-k3", "kimi-latest"),
+        vision_models=("kimi-k3.1-pro", "kimi-k3"),
     ),
     "openai": LLMPreset(
         "openai",
@@ -153,8 +128,6 @@ LLM_PRESETS: dict[str, LLMPreset] = {
             "gpt-4o-mini",
             "gpt-4.1",
             "gpt-4.1-mini",
-            "o3",
-            "o4-mini",
         ),
         True,
         supports_vision=True,
@@ -167,8 +140,6 @@ LLM_PRESETS: dict[str, LLMPreset] = {
             "gpt-4o-mini",
             "gpt-4.1",
             "gpt-4.1-mini",
-            "o3",
-            "o4-mini",
         ),
     ),
     "ollama": LLMPreset(
@@ -207,8 +178,6 @@ LLM_PRESETS: dict[str, LLMPreset] = {
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
             "claude-fable-5-2",
-            "claude-sonnet-4-5",
-            "claude-opus-4-1",
             "claude-haiku-4-5",
         ),
         True,
@@ -218,8 +187,6 @@ LLM_PRESETS: dict[str, LLMPreset] = {
             "claude-sonnet-5-5",
             "claude-haiku-5-5",
             "claude-fable-5-2",
-            "claude-sonnet-4-5",
-            "claude-opus-4-1",
             "claude-haiku-4-5",
         ),
     ),

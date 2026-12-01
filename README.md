@@ -59,6 +59,7 @@
 
 - 预设：DeepSeek、通义千问（DashScope）、智谱 GLM、Moonshot、OpenAI、Ollama（本地）、Anthropic、自定义
 - 内置清单同时包含各服务商当前主力型号与常见历史型号，用于未配置 Key、服务商无 `/models` 接口（如智谱）或拉取失败时的回退；视觉模型在下拉中标注「（视觉）」
+- 内置清单会按各服务商官方停服/下线情况更新，已停服型号不再列出；当前列表以[各服务商模型可用性核实](docs/research/model-availability-2026-12.md)为准
 - 配置 Key 且服务商提供 `/models` 时，打开模型设置、切换服务商或点击「刷新可用模型」会拉取服务商实际返回的型号，以下拉结果为准
 - 模型名可手输任意值；base_url 可改（自定义/自建网关）
 - 每个 provider 的 API Key 仅保存在本地 `data/llm_settings.json`，不会回显、不会进入仓库
@@ -196,4 +197,4 @@ uv run ruff check src
 
 ## 文档索引
 
-[架构说明](docs/architecture.md) · [故障排查](docs/troubleshooting.md) · [API 契约](docs/api-contract.md)
+[架构说明](docs/architecture.md) · [故障排查](docs/troubleshooting.md) · [API 契约](docs/api-contract.md) · [各服务商模型可用性核实](docs/research/model-availability-2026-12.md)

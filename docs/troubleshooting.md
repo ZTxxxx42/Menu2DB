@@ -163,7 +163,7 @@ uv run --extra ocr-gpu menu2db
 
 **原因**：当前 provider/model 被判定为不支持图片输入。判定来源：
 
-- 预设中的 `vision_models`，例如 `qwen-vl-max`、`glm-4v`、`gpt-5`、`claude-sonnet-5-5`、`qwen2.5vl:7b`、`deepseek-flash`；
+- 预设中的 `vision_models`，例如 `glm-4v`、`gpt-5`、`claude-sonnet-5-5`、`qwen2.5vl:7b`、`deepseek-flash`；通义等厂商的具体视觉型号以服务商实际返回与模型能力为准；
 - 模型名启发式：包含 `vl`、`vision`、`4v`、`gpt-5`、`claude`、`gemini`、`llava` 等；
 - `custom` provider 只要模型名非空就视为支持视觉，但实际能力由自定义网关决定。
 
@@ -213,9 +213,9 @@ LLM_MODEL=deepseek-flash
 | provider | 默认 Base URL | 预设模型（文本） | 预设视觉模型 | 需要 Key |
 |---|---|---|---|---|
 | `deepseek` | `https://api.deepseek.com` | `deepseek-flash`、`deepseek-v4-pro` | `deepseek-flash` | 是 |
-| `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus`、`qwen-max`、`qwen-turbo` | `qwen-vl-max` | 是 |
+| `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen4-max`、`qwen3.7-plus`、`qwen3.8-flash` | 以服务商实际返回的视觉型号为准 | 是 |
 | `zhipu` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.5`、`glm-4-plus` | `glm-4v` | 是 |
-| `moonshot` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k`、`moonshot-v1-32k` | 无 | 是 |
+| `moonshot` | `https://api.moonshot.cn/v1` | `kimi-k3`、`kimi-k3.1-pro` | 无 | 是 |
 | `openai` | `https://api.openai.com/v1` | `gpt-5`、`gpt-5-mini` | `gpt-5`、`gpt-5-mini` | 是 |
 | `ollama` | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` | `qwen2.5vl:7b` | 否 |
 | `anthropic` | `https://api.anthropic.com` | `claude-sonnet-5-5` | `claude-sonnet-5-5` | 是 |

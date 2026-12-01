@@ -695,8 +695,7 @@
         privacy.textContent = '数据与密钥只保存在本机 · 仅监听 127.0.0.1';
       }
       if (settingsButton) {
-        settingsButton.title = `结构化模型：${llmModel}${structuredConfigured ? '' : '（未配置）'}` +
-          `${supportsVision === false ? ' · 不支持图片直读' : ''} · 点击设置`;
+        settingsButton.title = `结构化模型：${llmModel}${structuredConfigured ? '' : '（未配置）'} · 点击设置`;
       }
       if (ocrSettingsButton) {
         const ocrLabel = (ocr && ocr.label) || ocrModel;
@@ -796,21 +795,10 @@
     const current = llm.current || config.vlm || {};
     const presets = Array.isArray(llm.presets) ? llm.presets : [];
     const root = make('div', 'settings-form');
-    const currentPreset = presets.find((preset) => preset && String(preset.id) === String(current.provider)) || null;
-
-    function capabilityOf(entity) {
-      const text = Boolean(entity && entity.supports_text === true);
-      const vision = Boolean(entity && entity.supports_vision === true);
-      if (text && vision) return '文本+视觉';
-      if (vision) return '视觉';
-      if (text) return '文本';
-      return '能力未标注';
-    }
 
     const currentLine = make('p', 'settings-current');
     currentLine.append(document.createTextNode('当前：'));
     currentLine.append(make('strong', null, `${current.provider || '—'} / ${current.model || '—'}`));
-    currentLine.append(document.createTextNode(` · ${capabilityOf(currentPreset || current)}`));
     if (current.configured === false) currentLine.append(document.createTextNode(' · 未配置密钥'));
     root.append(currentLine);
 
@@ -830,14 +818,14 @@
       if (!preset || preset.id == null || known.has(String(preset.id))) continue;
       const option = document.createElement('option');
       option.value = String(preset.id);
-      option.textContent = `${preset.label || String(preset.id)} · ${capabilityOf(preset)}`;
+      option.textContent = preset.label || String(preset.id);
       providerSelect.append(option);
       known.add(String(preset.id));
     }
     if (current.provider && !known.has(String(current.provider))) {
       const option = document.createElement('option');
       option.value = String(current.provider);
-      option.textContent = `${current.provider}（当前） · ${capabilityOf(current)}`;
+      option.textContent = `${current.provider}（当前）`;
       providerSelect.append(option);
       known.add(String(current.provider));
     }
@@ -1015,19 +1003,8 @@
     }
 
     function updatePresetHints() {
-      const preset = findPreset(providerSelect.value);
-      const entity = preset || (String(providerSelect.value) === String(current.provider || '') ? current : null);
-      const capability = capabilityOf(entity);
-      providerHint.textContent = `选中预设能力：${capability}。切换预设会自动填充地址与建议模型。`;
-      const vision = entity && entity.supports_vision != null ? Boolean(entity.supports_vision) : null;
-      const base = '可从建议中选择，也可以直接输入任意模型名称。';
-      if (vision === true) {
-        modelHint.textContent = `${base} 该预设支持图片直读，vlm / dual 可用。`;
-      } else if (vision === false) {
-        modelHint.textContent = `${base} 该预设不支持图片直读，vlm / dual 不可用。`;
-      } else {
-        modelHint.textContent = `${base} 该预设未标注视觉能力，vlm / dual 是否可用以实际配置为准。`;
-      }
+      providerHint.textContent = '切换预设会自动填充接口地址与建议模型。';
+      modelHint.textContent = '可从建议中选择，也可以直接输入任意模型名称。';
     }
 
     function applyPreset(initial) {
