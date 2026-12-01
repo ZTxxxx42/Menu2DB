@@ -957,7 +957,6 @@
         const vision = (typeof model === 'object' && model.vision === true) ||
           /（视觉）|\(视觉\)/.test(label);
         if (vision) chip.classList.add('is-vision');
-        if (/（未确认）|\(未确认\)/.test(label)) chip.classList.add('is-unconfirmed');
         chip.addEventListener('click', () => {
           modelInput.value = value;
           modelInput.dispatchEvent(new Event('input', { bubbles: true }));

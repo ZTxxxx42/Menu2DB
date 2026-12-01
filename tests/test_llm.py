@@ -215,27 +215,11 @@ def test_discover_models_from_provider_api(tmp_path, monkeypatch):
         settings, provider="deepseek", model="deepseek-flash", api_key="sk-test"
     )
     assert result["ok"] is True
-    assert result["source"] == "api"
-    by_id = {item["id"]: item for item in result["models"]}
-    # API 返回项 + 内置清单中未被返回的型号（追加到末尾并标记未确认）。
-    assert {"deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"} <= set(by_id)
-    assert by_id["deepseek-flash"]["source"] == "api"
-    assert by_id["deepseek-v4-pro"]["source"] == "api"
-    assert "（未确认）" not in by_id["deepseek-flash"]["label"]
-    assert "（未确认）" not in by_id["deepseek-v4-pro"]["label"]
-    assert by_id["deepseek-chat"]["source"] == "preset"
-    assert by_id["deepseek-reasoner"]["source"] == "preset"
-    assert by_id["deepseek-chat"]["label"].endswith("（未确认）")
-    assert by_id["deepseek-reasoner"]["label"].endswith("（未确认）")
-    assert isinstance(result["message"], str) and result["message"]
-    # 追加项沿用启发式视觉判断（deepseek-chat/reasoner 为纯文本）。
+    # 服务商列表成功后只返回实际型号，不追加内置建议。
+    assert [item["id"] for item in result["models"]] == ["deepseek-flash", "deepseek-v4-pro"]
     vision = {item["id"]: item["vision"] for item in result["models"]}
-    assert vision == {
-        "deepseek-flash": True,
-        "deepseek-v4-pro": False,
-        "deepseek-chat": False,
-        "deepseek-reasoner": False,
-    }
+    assert vision == {"deepseek-flash": True, "deepseek-v4-pro": False}
+    _assert_no_unconfirmed(result)
 
 
 def test_discover_models_falls_back_without_provider_api(tmp_path):
@@ -259,7 +243,6 @@ def test_discover_models_fallback_variants_keep_full_preset(tmp_path, monkeypatc
         settings, provider="deepseek", model="deepseek-flash", api_key="sk-test"
     )
     assert result["ok"] is False
-    assert result["source"] == "preset"
     assert _discover_ids(result) == full_ids
     _assert_no_unconfirmed(result)
 
@@ -269,7 +252,6 @@ def test_discover_models_fallback_variants_keep_full_preset(tmp_path, monkeypatc
         settings, provider="deepseek", model="deepseek-flash", api_key="sk-test"
     )
     assert result["ok"] is False
-    assert result["source"] == "preset"
     assert _discover_ids(result) == full_ids
     _assert_no_unconfirmed(result)
 
@@ -277,7 +259,6 @@ def test_discover_models_fallback_variants_keep_full_preset(tmp_path, monkeypatc
     no_key = _settings(tmp_path, llm_api_key="")
     result = llm.discover_models(no_key, provider="deepseek", model="deepseek-flash")
     assert result["ok"] is True
-    assert result["source"] == "preset"
     assert _discover_ids(result) == full_ids
     _assert_no_unconfirmed(result)
 

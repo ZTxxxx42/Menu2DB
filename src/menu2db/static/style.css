@@ -1788,14 +1788,6 @@ body[data-page="review"] {
   border-color: var(--accent-line);
   color: var(--accent-ink);
 }
-.model-chip.is-unconfirmed {
-  border-style: dashed;
-  color: var(--ink-3);
-}
-.model-chip.is-active.is-unconfirmed {
-  border-style: solid;
-  color: var(--accent-ink);
-}
 .settings-model-chips-empty {
   flex: 1 1 100%;
   padding: 1px 0;
