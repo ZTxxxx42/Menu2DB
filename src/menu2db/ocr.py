@@ -670,9 +670,11 @@ def paddle_ocr_available(settings: Settings | None = None) -> bool:
 
 
 def paddle_vl_cache_dir(settings: Settings | None = None) -> Path:
-    """PaddleOCR-VL 模型缓存目录：<OCR_CACHE_HOME>/official_models/PaddleOCR-VL-1.6。"""
+    """PaddleOCR-VL 模型缓存目录：<生效缓存目录>/official_models/PaddleOCR-VL-1.6。"""
+    from .ocr_settings import get_cache_home
+
     settings = settings or get_settings()
-    return Path(settings.ocr_cache_home).expanduser() / "official_models" / PADDLE_VL_MODEL
+    return get_cache_home(settings) / "official_models" / PADDLE_VL_MODEL
 
 
 def paddle_vl_model_cached(settings: Settings | None = None) -> bool:
@@ -805,7 +807,9 @@ class PaddleOcrMcpClient:
             if ready is not None:
                 ready.set()
             return
-        cache_home = Path(self.settings.ocr_cache_home).expanduser()
+        from .ocr_settings import get_cache_home
+
+        cache_home = get_cache_home(self.settings)
         try:
             cache_home.mkdir(parents=True, exist_ok=True)
         except OSError:

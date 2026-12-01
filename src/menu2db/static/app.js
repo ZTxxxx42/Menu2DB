@@ -402,12 +402,16 @@
 
   function closeModal() {
     if (!modalState.root) return;
+    const onClose = modalState.options && modalState.options.onClose;
     modalState.root.hidden = true;
     document.body.classList.remove('modal-open');
     if (modalState.body) clear(modalState.body);
     const previous = modalState.prevFocus;
     modalState.options = null;
     modalState.prevFocus = null;
+    if (typeof onClose === 'function') {
+      try { onClose(); } catch (err) { /* 关闭回调失败不阻塞弹窗 */ }
+    }
     if (previous && typeof previous.focus === 'function' && previous.isConnected) {
       try { previous.focus(); } catch (err) { /* 元素已移除 */ }
     }
@@ -1114,8 +1118,10 @@
   const OCR_ENGINE_VL = 'paddle_vl';
   const OCR_ENGINE_CUSTOM = 'custom_openai';
   const OCR_KEY_OPTIONAL = new Set(['qwen3_vl', 'deepseek_ocr', OCR_ENGINE_CUSTOM]);
+  const OCR_VL_MODEL = 'PaddleOCR-VL-1.6';
   // 后端 hint 若仍是旧文案（“尚未接入”），前端用这条覆盖，保证能力与代价提示准确。
   const OCR_VL_HINT = '首次使用需下载约 1.9GB 模型，CPU 较慢；GPU 更快。';
+  const BYTES_PER_MB = 1024 * 1024;
 
   function setupOcrEngineButton() {
     const button = byId('ocr-settings');
@@ -1135,6 +1141,7 @@
         okText: '保存',
         initialFocus: form.providerSelect,
         onOk: form.save,
+        onClose: form.destroy,
       });
       form.syncActions();
     } catch (err) {
@@ -1159,7 +1166,7 @@
 
   function buildOcrEngineForm(settings) {
     const data = settings && typeof settings === 'object' ? settings : {};
-    const options = (Array.isArray(data.options) ? data.options : [])
+    let options = (Array.isArray(data.options) ? data.options : [])
       .filter((option) => option && option.id != null)
       .map((option) => Object.assign({}, option, { id: String(option.id) }));
     const savedProvider = data.provider == null ? '' : String(data.provider);
@@ -1184,6 +1191,7 @@
         providerSelect: null,
         save: async () => { throw new Error('暂无可保存的 OCR 引擎'); },
         syncActions: () => { if (modalState.ok) modalState.ok.disabled = true; },
+        destroy: () => {},
       };
     }
 
@@ -1193,6 +1201,10 @@
     function recommendedModel(option) {
       const match = /ollama\s+pull\s+(\S+)/i.exec(String((option && option.hint) || ''));
       return match ? match[1].replace(/[.,;，。；、)）]+$/, '') : '';
+    }
+    function optionLabel(option) {
+      const suffix = option.available === false ? '（未检测到）' : '';
+      return `${option.label || option.id}${suffix}`;
     }
     // paddle_vl 始终展示下载量/CPU-GPU 差异提示，不被后端旧 hint 或空 hint 丢失。
     function displayHint(option) {
@@ -1209,8 +1221,7 @@
     for (const option of options) {
       const node = document.createElement('option');
       node.value = option.id;
-      const suffix = option.available === false ? '（未检测到）' : '';
-      node.textContent = `${option.label || option.id}${suffix}`;
+      node.textContent = optionLabel(option);
       providerSelect.append(node);
     }
     providerSelect.value = options.some((option) => option.id === savedProvider)
@@ -1232,6 +1243,51 @@
     optionNotice.hidden = true;
     optionCard.append(optionHead, optionDesc, optionHint, optionNotice);
     root.append(optionCard);
+
+    // PaddleOCR-VL 模型下载：仅选中该引擎时展示。
+    const downloadSection = make('div', 'ocr-download');
+    downloadSection.hidden = true;
+    const downloadHead = make('div', 'ocr-download-head');
+    downloadHead.append(
+      make('strong', 'ocr-download-title', '模型下载'),
+      make('span', 'ocr-download-meta', '约 1.9GB')
+    );
+    const cacheInput = make('input');
+    cacheInput.type = 'text';
+    cacheInput.id = 'os-cache-home';
+    cacheInput.autocomplete = 'off';
+    cacheInput.spellcheck = false;
+    cacheInput.placeholder = 'C:\\pdx_models';
+    cacheInput.value = typeof data.cache_home === 'string' ? data.cache_home : '';
+    const cacheHint = make('span', 'field-hint',
+      '必须是纯英文路径（如 C:\\pdx_models），下载后识别也使用该目录。');
+    const downloadActions = make('div', 'ocr-download-actions');
+    const downloadButton = make('button', 'btn btn-secondary btn-sm', '下载模型（约 1.9GB）');
+    downloadButton.type = 'button';
+    downloadActions.append(downloadButton);
+    const progressBox = make('div', 'ocr-download-progress');
+    progressBox.hidden = true;
+    const progressHead = make('div', 'progress-head');
+    const progressPct = make('span', 'ocr-download-pct', '0%');
+    const progressBytes = make('span', 'ocr-download-bytes', '');
+    progressHead.append(progressPct, progressBytes);
+    const progressTrack = make('div', 'progress-track');
+    const progressFill = make('div', 'progress-fill');
+    progressTrack.setAttribute('role', 'progressbar');
+    progressTrack.setAttribute('aria-label', '模型下载进度');
+    progressTrack.append(progressFill);
+    progressBox.append(progressHead, progressTrack);
+    const downloadStatus = make('p', 'ocr-download-status');
+    downloadStatus.hidden = true;
+    downloadStatus.setAttribute('aria-live', 'polite');
+    downloadSection.append(
+      downloadHead,
+      labelledField('缓存目录', cacheInput, cacheHint),
+      downloadActions,
+      progressBox,
+      downloadStatus
+    );
+    root.append(downloadSection);
 
     function labelledField(labelText, control, hintNode) {
       const field = make('label', 'field');
@@ -1300,6 +1356,208 @@
       optionNotice.hidden = !text;
     }
 
+    /* ---- PaddleOCR-VL 模型下载 ---- */
+
+    let downloadState = null;
+    let downloadTimer = null;
+    let downloadPolling = false;
+    let downloadSubmitting = false;
+    let refreshedAfterDownload = false;
+
+    function formatMb(bytes) {
+      const value = Number(bytes);
+      if (!Number.isFinite(value) || value < 0) return '—';
+      return (value / BYTES_PER_MB).toFixed(1);
+    }
+
+    function downloadPercent() {
+      if (!downloadState) return null;
+      const pct = Number(downloadState.percent);
+      if (Number.isFinite(pct)) return Math.max(0, Math.min(100, pct));
+      const done = Number(downloadState.downloaded_bytes);
+      const total = Number(downloadState.total_bytes);
+      if (Number.isFinite(done) && Number.isFinite(total) && total > 0) {
+        return Math.max(0, Math.min(100, (done / total) * 100));
+      }
+      return null;
+    }
+
+    function setDownloadControls(disabled) {
+      downloadButton.disabled = disabled;
+      cacheInput.disabled = disabled;
+    }
+
+    function showDownloadStatus(text, tone) {
+      downloadStatus.className = 'ocr-download-status' + (tone ? ` is-${tone}` : '');
+      downloadStatus.textContent = text || '';
+      downloadStatus.hidden = !text;
+    }
+
+    function stopDownloadPolling() {
+      if (!downloadTimer) return;
+      window.clearInterval(downloadTimer);
+      downloadTimer = null;
+    }
+
+    function applyDownload(state) {
+      downloadState = state && typeof state === 'object' ? state : null;
+      const status = downloadState && downloadState.status ? String(downloadState.status) : 'idle';
+      const running = status === 'running';
+      setDownloadControls(running || downloadSubmitting);
+      if (running) {
+        const pct = downloadPercent();
+        progressBox.hidden = false;
+        progressPct.textContent = pct == null ? '下载中' : `${Math.round(pct)}%`;
+        progressFill.style.width = pct == null ? '' : `${pct}%`;
+        progressTrack.classList.toggle('is-indeterminate', pct == null);
+        progressTrack.setAttribute('aria-valuemin', '0');
+        progressTrack.setAttribute('aria-valuemax', '100');
+        if (pct != null) progressTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
+        else progressTrack.removeAttribute('aria-valuenow');
+        progressBytes.textContent = downloadState.total_bytes == null
+          ? `已下载 ${formatMb(downloadState.downloaded_bytes)} MB`
+          : `已下载 ${formatMb(downloadState.downloaded_bytes)} MB / ` +
+            `${formatMb(downloadState.total_bytes)} MB`;
+        showDownloadStatus('下载期间请勿关闭页面。', '');
+      } else {
+        progressBox.hidden = true;
+        progressTrack.classList.remove('is-indeterminate');
+        progressFill.style.width = '0';
+        progressTrack.removeAttribute('aria-valuenow');
+        if (status === 'done') {
+          showDownloadStatus('下载完成。', 'ok');
+        } else if (status === 'error') {
+          showDownloadStatus(downloadState.message || '下载失败，请稍后重试。', 'error');
+        } else {
+          showDownloadStatus('', '');
+        }
+      }
+      if (running) {
+        if (!downloadTimer) downloadTimer = window.setInterval(pollDownloadStatus, 1000);
+      } else {
+        stopDownloadPolling();
+      }
+      if (status === 'done' && !refreshedAfterDownload) {
+        refreshedAfterDownload = true;
+        refreshOcrSettings();
+      }
+    }
+
+    async function pollDownloadStatus() {
+      if (downloadPolling) return;
+      downloadPolling = true;
+      try {
+        const response = await api('/api/settings/ocr/download');
+        if (!downloadSection.isConnected) {
+          stopDownloadPolling();
+          return;
+        }
+        applyDownload(response && response.download);
+      } catch (err) {
+        stopDownloadPolling();
+        if (downloadSection.isConnected) {
+          showDownloadStatus((err && err.message) || '无法获取下载状态。', 'error');
+        }
+      } finally {
+        downloadPolling = false;
+      }
+    }
+
+    function syncProviderOptions() {
+      const current = providerSelect.value;
+      const byId = new Map(options.map((option) => [option.id, option]));
+      for (const node of Array.from(providerSelect.options)) {
+        const option = byId.get(node.value);
+        if (!option) {
+          node.remove();
+          continue;
+        }
+        node.textContent = optionLabel(option);
+      }
+      const existing = new Set(Array.from(providerSelect.options).map((node) => node.value));
+      for (const option of options) {
+        if (existing.has(option.id)) continue;
+        const node = document.createElement('option');
+        node.value = option.id;
+        node.textContent = optionLabel(option);
+        providerSelect.append(node);
+      }
+      if (byId.has(current)) providerSelect.value = current;
+      else if (options.length) providerSelect.value = options[0].id;
+    }
+
+    async function refreshOcrSettings() {
+      try {
+        const settings = await api('/api/settings/ocr');
+        if (!downloadSection.isConnected) return;
+        const fresh = (Array.isArray(settings.options) ? settings.options : [])
+          .filter((option) => option && option.id != null)
+          .map((option) => Object.assign({}, option, { id: String(option.id) }));
+        if (fresh.length) {
+          options = fresh;
+          syncProviderOptions();
+          updateProviderUI();
+        }
+        if (typeof settings.cache_home === 'string' && settings.cache_home && !cacheInput.value) {
+          cacheInput.value = settings.cache_home;
+        }
+        if (settings.download) applyDownload(settings.download);
+      } catch (err) {
+        // 保留「下载完成」提示；可用状态待下次打开弹窗时刷新。
+      }
+    }
+
+    downloadButton.addEventListener('click', async () => {
+      const option = selectedOption();
+      if (!option || option.id !== OCR_ENGINE_VL || downloadSubmitting) return;
+      const cacheHome = cacheInput.value.trim();
+      if (!cacheHome) {
+        showDownloadStatus('请填写缓存目录。', 'error');
+        cacheInput.focus();
+        return;
+      }
+      if (/[^\x00-\x7F]/.test(cacheHome)) {
+        showDownloadStatus('缓存目录必须是纯英文路径（如 C:\\pdx_models）。', 'error');
+        cacheInput.focus();
+        return;
+      }
+      downloadSubmitting = true;
+      refreshedAfterDownload = false;
+      stopDownloadPolling();
+      setDownloadControls(true);
+      downloadButton.textContent = '提交下载…';
+      showDownloadStatus('正在提交下载任务…', '');
+      try {
+        const response = await api('/api/settings/ocr/download', {
+          method: 'POST',
+          body: { model: OCR_VL_MODEL, cache_home: cacheHome },
+        });
+        if (!downloadSection.isConnected) return;
+        applyDownload(response && response.download);
+      } catch (err) {
+        if (downloadSection.isConnected) {
+          showDownloadStatus((err && err.message) || '下载失败，请稍后重试。', 'error');
+        }
+      } finally {
+        downloadSubmitting = false;
+        if (downloadSection.isConnected) {
+          downloadButton.textContent = '下载模型（约 1.9GB）';
+          if (!downloadState || downloadState.status !== 'running') {
+            setDownloadControls(false);
+          }
+        }
+      }
+    });
+
+    cacheInput.addEventListener('input', () => {
+      if (downloadStatus.classList.contains('is-error')) showDownloadStatus('', '');
+    });
+
+    function syncDownloadVisibility() {
+      const option = selectedOption();
+      downloadSection.hidden = !(option && option.id === OCR_ENGINE_VL);
+    }
+
     function appendHint(node, text) {
       clear(node);
       const match = /ollama\s+pull\s+\S+/i.exec(text);
@@ -1329,6 +1587,7 @@
       const saved = option.id === savedProvider;
       const local = isLocal(option);
       const recModel = recommendedModel(option);
+      syncDownloadVisibility();
 
       optionTitle.textContent = option.label || option.id;
       if (option.available === false) {
@@ -1386,7 +1645,7 @@
 
       if (option.id === OCR_ENGINE_VL) {
         if (option.available === false) {
-          setNotice('PaddleOCR-VL-1.6 模型尚未下载（约 1.9GB）。保存配置不会自动下载；请先手动下载到 OCR_CACHE_HOME 后再使用。', 'warn');
+          setNotice('PaddleOCR-VL-1.6 模型尚未下载（约 1.9GB），可在下方「模型下载」中一键下载。', 'warn');
         } else {
           setNotice('', '');
         }
@@ -1499,8 +1758,9 @@
     }
 
     updateProviderUI();
+    applyDownload(data.download);
 
-    return { root, providerSelect, save, syncActions };
+    return { root, providerSelect, save, syncActions, destroy: stopDownloadPolling };
   }
 
   /* =========================================================

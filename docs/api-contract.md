@@ -37,9 +37,11 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 | PUT | `/api/settings/llm` | `{provider, model, base_url?, api_key?, ocr_model?}`（api_key 空=保留原值；ocr_model 省略=保留当前 OCR 模型） | `{llm:{current,presets}, ocr:{...}}`，脱敏 |
 | POST | `/api/settings/llm/test` | 可选 `{provider, model, base_url?, api_key?}`（不传则测已保存配置） | `{ok, message}`（失败也返回 200） |
 | POST | `/api/settings/llm/models` | 可选 `{provider, model, base_url?, api_key?}` | `{ok, models:[{id,label,vision}], source, message}`；有 Key 且接口可用时返回服务商实际列表，否则回退内置清单 |
-| GET | `/api/settings/ocr` | — | `{provider,label,model,base_url,api_key_set,available,options:[{id,label,description,available,requires_base_url,requires_key,hint}]}` |
-| PUT | `/api/settings/ocr` | `{provider, base_url?, model?, api_key?}` | 保存并重置 OCR Provider；活动任务 409 `ocr_settings_busy` |
-| POST | `/api/settings/ocr/test` | 同上 | `{ok,message}`（失败也返回 200）；PaddleOCR-VL-1.6 检查 MCP 环境与模型权重，模型未缓存时返回 `ok:false` 并提示先手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6` |
+| GET | `/api/settings/ocr` | — | `{provider,label,model,base_url,api_key_set,available,cache_home,download:{status,progress,downloaded_bytes,total_bytes,message,error},options:[{id,label,description,available,requires_base_url,requires_key,hint}]}` |
+| PUT | `/api/settings/ocr` | `{provider, base_url?, model?, api_key?, cache_home?}` | 保存并重置 OCR Provider；`cache_home` 为空=保留，非法/非纯英文路径 400 `invalid_cache_home`；活动任务 409 `ocr_settings_busy` |
+| POST | `/api/settings/ocr/test` | 同上 | `{ok,message}`（失败也返回 200）；PaddleOCR-VL-1.6 检查 MCP 环境与模型权重，模型未缓存时返回 `ok:false` 并提示通过一键下载或放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6` |
+| POST | `/api/settings/ocr/download` | 可选 `{cache_home?}`（自定义缓存目录，需纯英文且可写；传入即保存到 `data/ocr_settings.json`，省略沿用当前值） | 202 `{download:{status:"running",progress,downloaded_bytes,total_bytes,message,error}}`；参数/目录非法 400 `invalid_cache_home`；已有下载任务 409 `ocr_download_running` |
+| GET | `/api/settings/ocr/download` | — | `{download:{status,progress,downloaded_bytes,total_bytes,message,error}}`，`status` 为 `idle\|running\|done\|error` |
 | POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
 | GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |
@@ -63,7 +65,8 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 
 - `/api/config` 的 `extraction` 给出模式目录，`llm.presets[].supports_text/supports_vision` 给出模型能力；前端据此启用/禁用模式。
 
-- `/api/settings/ocr` 的选项包括 PP-OCRv6、PaddleOCR-VL-1.6、Qwen3-VL/DeepSeek-OCR（Ollama）与自定义 OpenAI 兼容 OCR。PaddleOCR-VL-1.6 与 PP-OCRv6 共用本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；PaddleOCR-VL-1.6 约 1.9GB 的模型需用户先手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，未缓存时该选项 `available` 为 `false`，识别直接报错而不会自动下载。它仅用于 `ocr_llm` / `dual` 的文字识别，不影响 `vlm` 模式。PP-OCRv6 仍由 Paddle 在首次使用时自动下载模型。图片是否出本机取决于所选引擎；Key 仅存本机且不回显。
+- `/api/settings/ocr` 的选项包括 PP-OCRv6、PaddleOCR-VL-1.6、Qwen3-VL/DeepSeek-OCR（Ollama）与自定义 OpenAI 兼容 OCR。PaddleOCR-VL-1.6 与 PP-OCRv6 共用本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；PaddleOCR-VL-1.6 约 1.9GB 的模型可在「OCR 引擎」弹窗一键下载，或手动放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；未缓存时该选项 `available` 为 `false`，识别直接报错而不会静默下载。它仅用于 `ocr_llm` / `dual` 的文字识别，不影响 `vlm` 模式。PP-OCRv6 仍由 Paddle 在首次使用时自动下载模型。图片是否出本机取决于所选引擎；Key 仅存本机且不回显。
+- OCR 模型下载：`POST /api/settings/ocr/download` 启动 PaddleOCR-VL-1.6 下载，`GET /api/settings/ocr/download` 查询进度；`download.status` 为 `idle | running | done | error`，`progress` 为 0–100，并带 `downloaded_bytes` / `total_bytes` / `message` / `error`。同一时间只允许一个下载任务（409 `ocr_download_running`）；缓存目录必须是纯英文且可写的路径（400 `invalid_cache_home`），下载任务在后台线程执行，刷新页面不影响进度查询。
 - 结构化模型内置清单：`/api/config` 的 `presets[].models` 与 `POST /api/settings/llm/models` 的 `models[]` 使用同一份内置建议，覆盖各服务商当前主力型号与常见历史型号，不保证与厂商实时一致；仅在服务商列表不可用时整体回退。视觉型号的 `label` 带「（视觉）」后缀，`id` 保持模型原名不变。
 - 配置 Key 且服务商提供 `/models` 时，`POST /api/settings/llm/models` 返回服务商实际返回的型号，以此为准，不追加内置清单中未返回的型号。
 - 未配置 Key、服务商无该接口（如智谱）或拉取失败时，返回完整内置清单；视觉型号的 `label` 仍带「（视觉）」。模型名也允许手输任意值。

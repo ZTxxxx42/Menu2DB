@@ -19,7 +19,17 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import delivery, exporters, imaging, llm, normalize, ocr, ocr_settings, pipeline
+from . import (
+    delivery,
+    exporters,
+    imaging,
+    llm,
+    normalize,
+    ocr,
+    ocr_download,
+    ocr_settings,
+    pipeline,
+)
 from .config import Settings, get_settings
 from .db import get_session, init_db
 from .errors import ApiError, error_payload
@@ -42,6 +52,7 @@ from .schemas import (
     JobOut,
     LLMSettingsUpdate,
     LLMTestRequest,
+    OcrDownloadRequest,
     OcrSettingsUpdate,
     OcrTestRequest,
     PageDetailOut,
@@ -348,6 +359,12 @@ def update_ocr_settings(payload: OcrSettingsUpdate, settings: AppSettings) -> di
                 "ocr_settings_busy",
                 "识别/结构化任务仍在运行，请等待完成后再切换 OCR 引擎",
             )
+        clean_cache: str | None = None
+        if payload.cache_home is not None and payload.cache_home.strip():
+            try:
+                clean_cache = str(ocr_download.validate_cache_home(payload.cache_home, settings))
+            except ValueError as exc:
+                raise ApiError(400, "invalid_cache_home", str(exc)) from exc
         try:
             ocr_settings.save_ocr_settings(
                 provider=payload.provider,
@@ -358,6 +375,8 @@ def update_ocr_settings(payload: OcrSettingsUpdate, settings: AppSettings) -> di
             )
         except ValueError as exc:
             raise ApiError(400, "invalid_ocr_settings", str(exc)) from exc
+        if clean_cache is not None:
+            ocr_settings.save_cache_home(clean_cache, settings=settings)
         # 保存后立即释放常驻 provider，下次识别按新配置惰性创建，无需重启。
         pipeline.reset_ocr_provider()
     return ocr_settings.public_ocr_settings(settings)
@@ -377,6 +396,25 @@ def test_ocr_settings(
         model=payload.model,
         api_key=payload.api_key,
     )
+
+
+@router.post("/api/settings/ocr/download", status_code=202)
+def start_ocr_download(
+    payload: OcrDownloadRequest,
+    settings: AppSettings,
+) -> dict[str, Any]:
+    try:
+        state = ocr_download.start_download(payload.model, payload.cache_home, settings)
+    except ValueError as exc:
+        raise ApiError(400, "invalid_ocr_download", str(exc)) from exc
+    except RuntimeError as exc:
+        raise ApiError(409, "ocr_download_running", str(exc)) from exc
+    return {"download": state}
+
+
+@router.get("/api/settings/ocr/download")
+def read_ocr_download() -> dict[str, Any]:
+    return {"download": ocr_download.download_status()}
 
 
 # ---------------------------------------------------------------------------

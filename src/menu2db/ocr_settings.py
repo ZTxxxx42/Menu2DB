@@ -216,6 +216,17 @@ def _openai_effective(
     )
 
 
+def get_cache_home(settings: Settings | None = None) -> Path:
+    """生效缓存根目录：data/ocr_settings.json 的 cache_home 优先，否则 .env 配置。"""
+    settings = settings or get_settings()
+    with _settings_lock:
+        data = _read_settings_file(settings)
+    raw = _clean_text((data or {}).get("cache_home"))
+    if raw:
+        return Path(raw).expanduser()
+    return Path(settings.ocr_cache_home).expanduser()
+
+
 def get_effective_ocr(settings: Settings | None = None) -> EffectiveOcr:
     """有效 OCR 引擎配置：本机设置文件 > .env > 内置默认。"""
     settings = settings or get_settings()
@@ -300,6 +311,7 @@ def save_ocr_settings(
                 raise ValueError("OCR 模型名不能为空")
 
         record = {
+            **existing,
             "provider": normalized,
             "base_url": clean_base,
             "model": clean_model,
@@ -312,6 +324,33 @@ def save_ocr_settings(
         temp_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(temp_path, path)
     return get_effective_ocr(settings)
+
+
+def save_cache_home(cache_home: str, settings: Settings | None = None) -> None:
+    """保存缓存根目录到 data/ocr_settings.json，保留 provider/model/api_key/updated_at。"""
+    settings = settings or get_settings()
+    clean = _clean_text(cache_home)
+    if not clean:
+        raise ValueError("缓存目录不能为空")
+    with _settings_lock:
+        existing = _read_settings_file(settings) or {}
+        effective = get_effective_ocr(settings)
+        record = {
+            **existing,
+            "provider": _clean_text(existing.get("provider")) or effective.provider,
+            "base_url": _clean_url(existing.get("base_url")) or effective.base_url,
+            "model": _clean_text(existing.get("model")) or effective.model,
+            # 只保留文件内已有 Key，绝不把 .env 密钥落盘。
+            "api_key": _clean_text(existing.get("api_key")),
+            "updated_at": _clean_text(existing.get("updated_at"))
+            or datetime.now().isoformat(timespec="seconds"),
+            "cache_home": clean,
+        }
+        path = settings_path(settings)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = path.with_name(path.name + ".tmp")
+        temp_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temp_path, path)
 
 
 def effective_from_override(
@@ -370,6 +409,8 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
     """GET/PUT 返回体：不含 api_key 原文，只暴露是否已设置。"""
     settings = settings or get_settings()
     effective = get_effective_ocr(settings)
+    from .ocr_download import download_status
+
     return {
         "provider": effective.provider,
         "label": effective.label,
@@ -377,6 +418,8 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
         "base_url": effective.base_url,
         "api_key_set": bool(effective.api_key),
         "available": _effective_available(effective, settings),
+        "cache_home": str(get_cache_home(settings)),
+        "download": download_status(),
         "options": [_public_option(option, settings, effective) for option in OCR_PROVIDER_OPTIONS.values()],
     }
 

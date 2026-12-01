@@ -443,6 +443,7 @@ class OcrSettingsUpdate(BaseModel):
     base_url: str | None = Field(default=None, max_length=300)
     model: str | None = Field(default=None, max_length=100)
     api_key: str | None = Field(default=None, max_length=500)
+    cache_home: str | None = Field(default=None, max_length=500)
 
 
 class OcrTestRequest(BaseModel):
@@ -454,6 +455,15 @@ class OcrTestRequest(BaseModel):
     base_url: str | None = Field(default=None, max_length=300)
     model: str | None = Field(default=None, max_length=100)
     api_key: str | None = Field(default=None, max_length=500)
+
+
+class OcrDownloadRequest(BaseModel):
+    """PaddleOCR-VL 模型下载请求：model 必须命中白名单，cache_home 可选。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1, max_length=100)
+    cache_home: str | None = Field(default=None, max_length=500)
 
 
 class DraftItemCreate(BaseModel):

@@ -28,19 +28,19 @@
 |---|---|---|
 | PP-OCRv6 | 可用 | 本地 PaddleOCR MCP，默认，速度快 |
 | 自定义 OpenAI 兼容 OCR | 可用 | 填 Base URL、模型名、可选 Key，可接 Ollama/vLLM 等 |
-| PaddleOCR-VL-1.6 | 需先下载模型 | 本地 PaddleOCR MCP，`paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；需先手动下载约 1.9GB 模型，未缓存时显示「未检测到」；CPU 较慢，NVIDIA GPU 更快 |
+| PaddleOCR-VL-1.6 | 可一键下载 | 本地 PaddleOCR MCP，`paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；可在「OCR 引擎」弹窗一键下载约 1.9GB 模型，支持自定义缓存目录；未缓存时显示「未检测到」；CPU 较慢，NVIDIA GPU 更快 |
 | Qwen3-VL（Ollama） | 需本机 Ollama | `ollama pull qwen3-vl:8b` |
 | DeepSeek-OCR（Ollama） | 需本机 Ollama | `ollama pull deepseek-ocr:3b` |
 
-`PaddleOCR-VL-1.6` 与 `PP-OCRv6` 共用同一个本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具识别，按行返回 Markdown 文本，没有 bbox 与置信度。该引擎**不会在识别时自动下载模型**：需先把约 1.9GB 权重手动下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；目录下存在 `model.safetensors` 后重新打开「OCR 引擎」设置页，状态即变为可用（此前显示「未检测到」）。CPU 可运行但较慢，NVIDIA GPU 明显更快（使用 `ocr-gpu` extra）。当前集成未启用方向校正/去扭曲参数（MCP 侧未初始化这些预处理器），严重倾斜或倒置的手机照片识别效果可能不如 `PP-OCRv6`；建议先摆正图片，或该场景继续用 `PP-OCRv6`。
+`PaddleOCR-VL-1.6` 与 `PP-OCRv6` 共用同一个本地 PaddleOCR MCP 服务，通过 `paddleocr_vl` 工具识别，按行返回 Markdown 文本，没有 bbox 与置信度。该引擎**不会在识别时自动下载模型**：可在「OCR 引擎」弹窗一键下载约 1.9GB 权重，支持自定义缓存目录（必须是纯英文路径，保存到 `data/ocr_settings.json`，覆盖 `OCR_CACHE_HOME`）；也可继续用命令行下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`。目录下存在 `model.safetensors` 后重新打开「OCR 引擎」设置页，状态即变为可用（此前显示「未检测到」）。CPU 可运行但较慢，NVIDIA GPU 明显更快（使用 `ocr-gpu` extra）。当前集成未启用方向校正/去扭曲参数（MCP 侧未初始化这些预处理器），严重倾斜或倒置的手机照片识别效果可能不如 `PP-OCRv6`；建议先摆正图片，或该场景继续用 `PP-OCRv6`。
 
-手动下载（以下以 `OCR_CACHE_HOME=C:\pdx_models` 为例，使用 `uv sync --extra ocr` 安装的 ModelScope）：
+命令行下载（备选；以下以 `OCR_CACHE_HOME=C:\pdx_models` 为例，使用 `uv sync --extra ocr` 安装的 ModelScope）：
 
 ```powershell
 .venv\Scripts\modelscope.exe download PaddlePaddle/PaddleOCR-VL-1.6 --local-dir "C:\pdx_models\official_models\PaddleOCR-VL-1.6"
 ```
 
-该引擎用于 `ocr_llm` 与 `dual` 模式的本地文字识别，`vlm` 模式不受影响。「测试连接」会同时检查 MCP 环境与模型权重：模型未缓存时返回 `ok:false`，并提示先下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；模型未下载时识别会直接报错，不会静默触发下载。
+该引擎用于 `ocr_llm` 与 `dual` 模式的本地文字识别，`vlm` 模式不受影响。「测试连接」会同时检查 MCP 环境与模型权重：模型未缓存时返回 `ok:false`，并提示通过「OCR 引擎」一键下载或放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；模型未下载时识别会直接报错，不会静默触发下载。
 
 配置保存在本机 `data/ocr_settings.json`，Key 不回显。`ocr_llm` / `dual` 都使用所选引擎。
 
@@ -158,7 +158,7 @@ uv run --extra ocr-gpu menu2db
 
 可用 `uv run --extra ocr-gpu python -c "import paddle; print(paddle.device.is_compiled_with_cuda())"` 确认输出 `True`。不要交替使用 `--extra ocr` 与 `--extra ocr-gpu` 启动，否则 uv 会切换 Paddle 版本。
 
-`PP-OCRv6` 首次使用时会自动将其模型下载到 `OCR_CACHE_HOME`；`PaddleOCR-VL-1.6` 不会自动下载，需按上文手动下载命令预先放入缓存目录。
+`PP-OCRv6` 首次使用时会自动将其模型下载到 `OCR_CACHE_HOME`；`PaddleOCR-VL-1.6` 不会在识别时自动下载，可在「OCR 引擎」弹窗一键下载，或按上文命令行方式预先放入缓存目录。模型缓存目录也可在网页 OCR 引擎设置中覆盖 `OCR_CACHE_HOME`（保存到 `data/ocr_settings.json`），同样必须是纯英文路径。
 
 ## 配置项
 
@@ -171,7 +171,7 @@ uv run --extra ocr-gpu menu2db
 | `OCR_MODE` | `mcp`（真实）或 `fake`（演示/测试） |
 | `OCR_PYTHON` | OCR 解释器路径；**留空 = 主环境 `sys.executable`（推荐）** |
 | `OCR_MODEL` | 默认 OCR 模型，当前仅支持 `PP-OCRv6`；`PaddleOCR-VL-1.6` 请在网页「OCR 引擎」中选择，不经过该白名单 |
-| `OCR_CACHE_HOME` | Paddle 模型缓存目录（必须是 ASCII 路径） |
+| `OCR_CACHE_HOME` | Paddle 模型缓存目录（必须是 ASCII 路径）；网页 OCR 引擎设置可覆盖，保存到 `data/ocr_settings.json` |
 | `OCR_DISABLE_MKLDNN` | 是否关闭 oneDNN（默认 true） |
 | `RECOGNITION_MODE` | `background` / `inline`（测试） |
 | `MAX_UPLOAD_MB` / `MAX_PDF_PAGES` | 上传限制 |

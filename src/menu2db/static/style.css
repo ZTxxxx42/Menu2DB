@@ -1893,6 +1893,61 @@ body[data-page="review"] {
   color: var(--ink-3);
 }
 
+/* OCR 引擎弹窗：PaddleOCR-VL 模型下载 */
+.ocr-download {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent-line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+.ocr-download[hidden] { display: none; }
+.ocr-download-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ocr-download-title { font-size: 12px; font-weight: 600; color: var(--ink); }
+.ocr-download-meta {
+  color: var(--ink-3);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.ocr-download-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ocr-download-progress { display: flex; flex-direction: column; gap: 5px; }
+.ocr-download-progress[hidden] { display: none; }
+.ocr-download-progress .progress-head { margin-bottom: 0; font-size: 10.5px; }
+.ocr-download-progress .progress-track { height: 5px; }
+.ocr-download-pct {
+  color: var(--ink-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ocr-download-bytes {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.ocr-download-status {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ocr-download-status[hidden] { display: none; }
+.ocr-download-status.is-error { color: var(--danger); }
+.ocr-download-status.is-ok { color: var(--accent-ink); }
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;
