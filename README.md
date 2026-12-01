@@ -49,7 +49,7 @@
 1. **识别**：按所选模式得到候选行（分类 / 品名 / 规格 / 价格 / 备注）。
 2. **规则校验**：价格解析（区间价/起价/时价/免费/中文数字）、分类归一、重复与异常价检测，产生分级告警。
 3. **人工校对**：网页左图右表，低置信/异常/双读冲突行高亮，可增删改。
-4. **确认入库**：勾选"已核对"后事务写入数据库；随后下载交付包（`.db`、三种方言 SQL、CSV/XLSX、manifest）。
+4. **确认入库**：勾选"已核对"后事务写入数据库；随后下载交付包（仅含 `items` 单表的 `.db`、三种方言 SQL、CSV/XLSX、manifest）。
 
 价目表跨行业、字段不统一，数据模型采用通用核心字段**+ `extra` JSON 扩展列**，不为任何行业写死。
 
@@ -69,11 +69,11 @@
 
 ## 数据库与交付包
 
-应用本地默认使用 SQLite（`data/menu2db.db`）；批次人工确认后，在校对页下载**交付包**：
+应用本地默认使用 SQLite（`data/menu2db.db`）。批次、页面、识别原文等**应用内部表只存在于 Menu2DB 自己的数据库**，不会随交付包发出。批次人工确认后，在校对页下载**交付包**（`menu2db-batch-<id>-delivery.zip`）：
 
 ```text
 menu2db-batch-<id>.db              # SQLite，直接打开
-sql/schema-sqlite.sql              # 仅建表/索引
+sql/schema-sqlite.sql              # 仅建表（单表、无外键/索引）
 sql/schema-mysql.sql
 sql/schema-postgresql.sql
 sql/full-sqlite.sql                # 建表 + 数据
@@ -84,7 +84,30 @@ data/items.xlsx
 manifest.json
 ```
 
-SQL 由确定性代码按数据库方言生成，**不调用大模型**，避免类型、转义、外键与注入问题。目标数据库导入示例：
+交付包只包含**一张业务表 `items`**，没有外键，也没有其他表。`.db` 与三套 SQL 中的 `items` 字段与顺序如下：
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 行主键 |
+| `category_name` | 分类名称 |
+| `name` | 名称 |
+| `spec` | 规格 |
+| `description` | 备注 |
+| `price_text` | 价格原文，始终保留 |
+| `price_kind` | 价格类型：`fixed` / `range` / `from` / `market` / `free` / `unknown` |
+| `price_min_cents` | 最低价，整数分（元 × 100） |
+| `price_max_cents` | 最高价，整数分（元 × 100） |
+| `currency` | 币种，默认 `CNY` |
+| `unit` | 单位 |
+| `sort_order` | 排序值（应用内部草稿中称 `order`，交付表统一为 `sort_order`） |
+| `extra` | JSON 文本，行业扩展字段；导出 CSV/XLSX 时拍平为 `extra.*` 列 |
+| `source_page_index` | 来源页码 |
+
+`data/items.csv` 与 `data/items.xlsx` 的列：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码，外加按实际数据展开的 `extra.*` 扩展列；不再包含「置信度」列。`manifest.json` 记录批次信息、schema 版本、文件清单与 `table_counts`，其中 `table_counts` 只有 `items` 一项。
+
+与旧版交付包的差异：旧包会带出 `batches`、`pages`、`categories`、`draft_items` 等应用内部表，以及 `original_name`、`raw_ocr`、`confidence`、`warnings` 等内部字段；新版只导出校对确认后的 `items`。若目标库导入过旧版包，**建议删除旧表或换一个空库重建**后再导入新版脚本，避免残留内部表与旧结构。
+
+SQL 由确定性代码按数据库方言生成，**不调用大模型**，避免类型、转义与注入问题；目标库只需是一个空库。导入示例：
 
 ```bash
 # SQLite：直接使用 .db，或

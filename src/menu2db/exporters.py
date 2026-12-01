@@ -27,7 +27,6 @@ BASE_COLUMNS = [
     "单位",
     "币种",
     "备注",
-    "置信度",
     "来源页码",
 ]
 PRICE_KIND_LABELS = {
@@ -97,7 +96,6 @@ def _row_values(item, extra_keys: list[str]) -> list[str]:
         item.unit or "",
         item.currency or "CNY",
         item.description or "",
-        f"{item.confidence:.2f}" if item.confidence is not None else "",
         str(item.source_page_index) if item.source_page_index is not None else "",
     ]
     values.extend(_extra_value(extra.get(key)) for key in extra_keys)
@@ -144,7 +142,6 @@ def export_json(batch, items: list[Any]) -> bytes:
                 "price_max_yuan": format_yuan(item.price_max_cents),
                 "currency": item.currency,
                 "unit": item.unit,
-                "confidence": item.confidence,
                 "source_page_index": item.source_page_index,
                 "extra": _extra_dict(item.extra),
             }
@@ -194,7 +191,6 @@ def export_xlsx(items: list[Any]) -> bytes:
             item.unit or "",
             item.currency or "CNY",
             item.description or "",
-            item.confidence,
             item.source_page_index,
         ]
         values.extend(_extra_value(extra.get(key)) for key in keys)

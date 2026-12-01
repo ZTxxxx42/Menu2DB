@@ -299,7 +299,7 @@ SQLite 连接会启用 `WAL`、`synchronous=NORMAL`、`foreign_keys=ON`、`busy_
 
 ### 4.4 导入交付包
 
-确认批次后下载 `menu2db-batch-<id>-delivery.zip`：
+确认批次后下载 `menu2db-batch-<id>-delivery.zip`。包内只有一张业务表 `items`（无外键、无其他表），`manifest.json` 的 `table_counts` 也只有 `items`：
 
 ```bash
 sqlite3 target.db < sql/full-sqlite.sql
@@ -307,14 +307,16 @@ mysql -u user -p target_db < sql/full-mysql.sql
 psql -d target_db -f sql/full-postgresql.sql
 ```
 
-也可直接使用包内 `menu2db-batch-<id>.db`。目标库需先创建，脚本会在空库中建表并写入该批次数据。
+也可直接使用包内 `menu2db-batch-<id>.db`。目标库只需先创建为空库，脚本会建 `items` 表并写入该批次数据。`data/items.csv` / `data/items.xlsx` 是同一份数据的表格版，列为分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码与 `extra.*` 扩展列，不含「置信度」。
+
+旧版交付包会带出 `batches`、`pages`、`categories`、`draft_items` 等内部表。若目标库导入过旧版包，建议删除旧表或换空库后重新导入新版 `full-*.sql`，避免残留内部表与旧结构影响查询。
 
 ### 4.5 没有迁移框架
 
 项目没有 Alembic 等迁移工具：
 
 - `create_all` 不会修改已有表的列类型，也不会删除列；除上述四个兼容列外，结构变更需要手工迁移。
-- 交付包中的 SQL 按数据库方言生成，不包含合并进非空库的逻辑。
+- 交付包中的 SQL 只面向空库导入，不包含合并进非空库或迁移旧版交付包结构的逻辑。
 - 已确认批次除交付包外，仍可按需使用单格式导出接口。
 - 手工备份 SQLite 时建议先停止服务，连同 `-wal` / `-shm` 文件一起备份。
 

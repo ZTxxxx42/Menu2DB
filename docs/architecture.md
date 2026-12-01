@@ -17,7 +17,7 @@ Menu2DB 是一个单进程、本地运行的 FastAPI 应用。浏览器上传价
 | 结构化模型与运行时设置 | `src/menu2db/llm.py`、`src/menu2db/prompts.py` | Provider 预设与工厂、OpenAI 兼容 / Anthropic 协议、结构化与 OCR 设置持久化、重试、JSON 校验与一次修复调用、提示词与版本号 | 不引入厂商 SDK；密钥不写日志、不经 API 返回 |
 | 规则与契约 | `src/menu2db/normalize.py`、`src/menu2db/schemas.py` | 纯函数规则层：文本/分类/单位归一、价格解析为分、去重/冲突/异常检测、告警分级；严格 Pydantic 提取契约与 API DTO | 规则结果优先于模型给出的数字字段 |
 | 存储 | `src/menu2db/db.py`、`src/menu2db/models.py` | SQLAlchemy 2.x 引擎/会话、5 张 ORM 表、SQLite PRAGMA、`create_all` 与有限的加列兼容 | 通用 SQL 类型，面向 SQLite / MySQL / PostgreSQL；无迁移框架 |
-| 导出 | `src/menu2db/exporters.py` | 仅对已确认批次导出 CSV / JSON / XLSX；`extra` 字段拍平为列 | CSV 使用 `utf-8-sig`；未确认批次返回 409 |
+| 导出 | `src/menu2db/exporters.py`、`src/menu2db/delivery.py` | 仅对已确认批次导出 CSV / JSON / XLSX 与交付包；交付包只含单表 `items`；`extra` 字段拍平为列 | CSV 使用 `utf-8-sig`；未确认批次返回 409 |
 
 依赖方向大致为：`api` → `pipeline` → (`ocr`、`llm`、`normalize`、`models`/`db`)；`imaging` 与 `exporters` 作为独立工具模块被调用，不反向依赖上层。
 
@@ -49,7 +49,7 @@ flowchart TD
     L --> M{"确认入库"}
     M -->|存在 error 或未勾选已核对| L
     M -->|通过| N["事务写入 items，批次置为 confirmed"]
-    N --> O["导出 CSV / JSON / XLSX"]
+    N --> O["导出 CSV / JSON / XLSX；下载单表 items 交付包"]
 ```
 
 流程要点：
@@ -59,13 +59,13 @@ flowchart TD
 3. **规则校验**：模型输出先通过严格契约校验；价格以 `price_text` 原文为权威，用 `Decimal` 解析后转成整数分；规则发现的问题转为分级告警。
 4. **人工校对**：草稿行可编辑、可新增（补模型漏行）、可删除（去幻觉行）；编辑后服务端重跑该行规则并返回新告警。
 5. **确认入库**：要求勾选「已对照原图逐项核对」且全批无 `error` 级告警；在事务中先删除该批次旧 `items`，再从草稿复制，批次置为 `confirmed`。
-6. **导出**：仅已确认批次可导出，保证导出数据与人工校对结果一致。
+6. **导出**：仅已确认批次可导出，保证导出数据与人工校对结果一致；交付包只含业务表 `items`，不导出应用内部表。
 
 「仅重新结构化」是流程旁路：`POST /api/pages/{id}/restructure` 或批次级接口复用已保存的 `pages.raw_ocr`，跳过 OCR，只重新调用文本模型。`vlm` 模式没有 OCR 文本，因此不能重新结构化。
 
 ## 3. 数据模型
 
-5 张表，外键均为 `ON DELETE CASCADE`。图片文件不存数据库，保存在 `data/batches/<batch_id>/`。
+应用自身数据库有 5 张表，外键均为 `ON DELETE CASCADE`；它们都属于 Menu2DB 内部存储，只有 `items` 会以单表形式进入交付包。图片文件不存数据库，保存在 `data/batches/<batch_id>/`。
 
 ```mermaid
 erDiagram
@@ -155,7 +155,9 @@ erDiagram
 - `draft_items.edited`：该行是否被人工修改；未加 `force` 的重新识别会因它被阻止，避免覆盖人工校对。
 - `draft_items.price_text`：价格原文，始终保留；`price_min_cents` / `price_max_cents` 为解析后的整数分。
 - `draft_items.warnings` / `draft_items.extra`：以 JSON 文本存储；`extra` 承载行业特有字段，导出时拍平为列。
-- `items`：确认后的正式数据，从草稿复制并保留 `draft_item_id`、`source_page_index` 追溯线索。
+- `items`：确认后的正式数据，从草稿复制并保留 `draft_item_id`、`source_page_index` 追溯线索。这是应用内部表；交付包中的 `items` 是另行生成的独立单表，只保留业务字段，不带 `batch_id`、`draft_item_id` 等内部列。
+
+交付包中的 `items` 表无外键、无其他表，字段按序为：`id`、`category_name`、`name`、`spec`、`description`、`price_text`、`price_kind`、`price_min_cents`、`price_max_cents`、`currency`、`unit`、`sort_order`、`extra`、`source_page_index`。其中 `sort_order` 对应应用内部的 `order`；`extra` 以 JSON 文本保存行业扩展字段，导出 CSV/XLSX 时拍平为 `extra.*` 列。
 
 ### 3.2 约束与不变量
 
@@ -219,13 +221,13 @@ erDiagram
 
 ### 5.6 SQLAlchemy 通用模型与交付包
 
-**决策**：应用默认 SQLite，通过 `DATABASE_URL` 可改用 MySQL / PostgreSQL；核心字段通用，行业差异放入 `extra` JSON。确认后的批次导出交付包：该批次 `.db`、三种方言的 schema/full SQL、CSV/XLSX 与 manifest。
+**决策**：应用默认 SQLite，通过 `DATABASE_URL` 可改用 MySQL / PostgreSQL；核心字段通用，行业差异放入 `extra` JSON。确认后的批次导出交付包，但**只导出业务表 `items`**：该批次单表 `.db`、三种方言的 schema/full SQL、CSV/XLSX 与 manifest。`batches`、`pages`、`categories`、`draft_items` 等应用内部表与 `raw_ocr`、`warnings`、`confidence` 等内部字段只存在于 Menu2DB 自身数据库，不随交付包发出。
 
-**理由**：批次、页面、草稿、正式数据天然是关系模型，需要外键级联与事务；SQLite 零配置适合本地单机。生产库导入不应要求应用保存目标库密码或在迁移期间锁库，SQL 脚本更适合交付和归档。
+**理由**：批次、页面、草稿、正式数据天然是关系模型，需要外键级联与事务；SQLite 零配置适合本地单机。交付包面向业务系统，目标库只需要价目表数据，不应携带识别过程、草稿与应用内部状态；单表无外键也让导入更简单。生产库导入不应要求应用保存目标库密码或在迁移期间锁库，SQL 脚本更适合交付和归档。
 
-**SQL 生成**：由确定性代码使用 SQLAlchemy 方言编译生成，不调用大模型。各数据库的标识符、自增/序列、布尔/时间与转义规则不同，因此分别生成 SQLite / MySQL / PostgreSQL 脚本；PostgreSQL 在数据后重置序列。
+**SQL 生成**：由确定性代码按目标数据库方言生成，不调用大模型。各数据库的标识符、自增/序列、布尔/时间与转义规则不同，因此分别生成 SQLite / MySQL / PostgreSQL 脚本；PostgreSQL 在数据后重置序列。
 
-**边界**：明确不支持 MongoDB 等非关系型数据库；没有 Alembic，`create_all` 只建缺失的表。交付包不包含图片，不用于合并进非空目标库。
+**边界**：明确不支持 MongoDB 等非关系型数据库；没有 Alembic，`create_all` 只建缺失的表。交付包不包含图片、不含应用内部表与内部字段，只用于导入**空库**；不合并进非空库，也不负责迁移旧版交付包的结构。若目标库曾导入旧版包（含内部表），建议重建目标库后再导入。
 
 ### 5.7 原始输出留档
 

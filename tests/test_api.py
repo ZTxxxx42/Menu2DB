@@ -123,7 +123,7 @@ def test_full_ocr_llm_flow(client, make_batch, standard_extraction, ocr_fixture,
     assert len(rows) == 6
     by_name = {row[1]: row for row in rows[1:]}
     assert by_name["宫保鸡丁"][4] == "42.00"
-    assert by_name["宫保鸡丁"][12] == "1"
+    assert by_name["宫保鸡丁"][11] == "1"
     assert by_name["芒果布丁"][-1] == "中辣"
     assert by_name["时令菜"][4] == "38.00"
 
@@ -149,7 +149,7 @@ def test_full_ocr_llm_flow(client, make_batch, standard_extraction, ocr_fixture,
     assert len(data) == 5
     xlsx_row = next(row for row in data if row[1] == "宫保鸡丁")
     assert float(xlsx_row[4]) == 42.0
-    assert xlsx_row[12] == 1
+    assert xlsx_row[11] == 1
 
     # 删除批次并清理磁盘
     assert client.delete(f"/api/batches/{batch_id}").status_code == 204

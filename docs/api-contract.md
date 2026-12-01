@@ -54,7 +54,7 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 | DELETE | `/api/draft-items/{id}` | — | 204 |
 | POST | `/api/batches/{id}/confirm` | `{reviewed_all: true}` | 201 `{items_created, batch: Batch}`；未勾选或有 error → 409 `confirm_blocked`（details 带问题行 id） |
 | GET | `/api/batches/{id}/export` | `?format=csv\|json\|xlsx` | 文件下载；仅 confirmed，否则 409 |
-| GET | `/api/batches/{id}/delivery.zip` | — | 交付包 ZIP：.db、SQLite/MySQL/PostgreSQL SQL、CSV/XLSX、manifest；仅 confirmed |
+| GET | `/api/batches/{id}/delivery.zip` | — | 交付包 ZIP：`menu2db-batch-{id}.db`、`sql/schema-{sqlite,mysql,postgresql}.sql`、`sql/full-{sqlite,mysql,postgresql}.sql`、`data/items.csv`、`data/items.xlsx`、`manifest.json`；`.db` 与 SQL 仅含单表 `items`，`manifest.table_counts` 只有 `items`；仅 confirmed |
 
 ## 行为约定
 
@@ -66,12 +66,14 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 - 结构化模型的可用模型清单优先来自服务商 `/models`，失败或无接口时使用内置清单。
 
 - 识别支持三种模式（按批次）：`ocr_llm`（本地 PaddleOCR → 文本模型，图片不出本机）、`vlm`（视觉模型直读）、`dual`（两路都跑，冲突标 `dual_read_conflict` / `dual_read_single`）。`vlm`/`dual` 要求当前模型支持视觉，否则 400 `vision_not_supported`。
-- 交付包中的 SQL 由服务端按数据库方言确定性生成，不调用大模型；`.db` 为该批次的 SQLite 快照，SQL 脚本可用于空库建表导入。
+- 交付包只导出业务表 `items`，无外键、无其他表；应用内部的 `batches` / `pages` / `categories` / `draft_items` 仅存于 Menu2DB 自身数据库，不进入交付包。`items` 字段按序为：`id`、`category_name`、`name`、`spec`、`description`、`price_text`、`price_kind`、`price_min_cents`、`price_max_cents`、`currency`、`unit`、`sort_order`、`extra`、`source_page_index`。
+- 交付包中的 SQL 由服务端按数据库方言确定性生成，不调用大模型；`.db` 为该批次 `items` 的 SQLite 单表快照，SQL 脚本用于空库建表导入。
+- 交付包内 CSV/XLSX 列为：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码，外加 `extra.*` 扩展列；不含「置信度」列。
 - 应用自身数据库支持 SQLite / MySQL / PostgreSQL，通过 `.env` 的 `DATABASE_URL` 配置；默认 SQLite；不使用 MongoDB。
 
 - 上传按内容嗅探类型（PNG/JPEG/WebP/PDF），PDF 每页渲染成一张图；单文件 ≤ `max_upload_mb`，PDF ≤ `max_pdf_pages`。
 - 识别为后台线程池任务（`VLM_CONCURRENCY`），前端每 1.5s 轮询 `/api/batches/{id}` 的 `job` 与 `pages[].status`。
 - `RECOGNITION_MODE=inline` 时同步执行，接口仍返回 `{job}`（job.status 直接为 `done`），便于测试。
 - 服务启动时把残留 `running` 页重置为 `failed`，error="上次识别被中断"。
-- 导出列：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、置信度、来源页码、extra 拍平；CSV 用 utf-8-sig。
+- 导出列：分类、名称、规格、价格原文、价格(元)、最低价(元)、最高价(元)、价格类型、单位、币种、备注、来源页码、extra 拍平；不含「置信度」；CSV 用 utf-8-sig。
 - 仅绑定 127.0.0.1；图片发给第三方 VLM，README 需说明。
