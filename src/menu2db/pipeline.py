@@ -191,6 +191,11 @@ class JobRegistry:
             job = self._jobs.get(batch_id)
             return bool(job and job.status in ("queued", "running"))
 
+    def any_active(self) -> bool:
+        """是否有任意批次任务在运行（只读）。"""
+        with self._lock:
+            return any(job.status in ("queued", "running") for job in self._jobs.values())
+
     @contextmanager
     def idle_guard(self) -> Iterator[bool]:
         """持有注册表锁返回当前是否空闲，防止检查与切换之间启动新任务。"""
@@ -228,6 +233,11 @@ class JobRegistry:
 
 
 registry = JobRegistry()
+
+
+def has_active_jobs() -> bool:
+    """是否有识别/结构化任务在运行（只读 helper，不改变任务状态）。"""
+    return registry.any_active()
 
 
 def _get_executor(settings: Settings) -> ThreadPoolExecutor:

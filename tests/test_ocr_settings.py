@@ -435,3 +435,237 @@ def test_api_download_persists_custom_cache_home(
     assert record["cache_home"] == str(cache_home)
     public = client.get("/api/settings/ocr").json()
     assert public["cache_home"] == str(cache_home)
+
+
+# ---------------------------------------------------------------------------
+# 统一模型缓存展示与迁移
+# ---------------------------------------------------------------------------
+
+MOVE_API = "/api/settings/ocr/cache/move"
+PPOCR_DIRS = ("PP-OCRv6_medium_det", "PP-OCRv6_medium_rec")
+
+
+@pytest.fixture
+def app_settings(client):
+    return client.app.state.settings
+
+
+def _write_file(path: Path, size: int = 1024) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+def _storage(client):
+    return client.get("/api/settings/ocr").json()["storage"]
+
+
+def _storage_model(storage, hint):
+    for model in storage["models"]:
+        blob = " ".join(str(model.get(key, "")) for key in ("id", "label", "path"))
+        if hint in blob:
+            return model
+    raise AssertionError(f"storage.models 中找不到包含 {hint!r} 的条目：{storage['models']}")
+
+
+def _fake_ppocr(model_dir: Path, size: int = 2048) -> None:
+    _write_file(model_dir / "inference.pdmodel", size // 4)
+    _write_file(model_dir / "inference.pdiparams", size)
+
+
+def _fake_vl(cache_home: Path, size: int = 4096) -> Path:
+    return _write_file(
+        cache_home / "official_models" / "PaddleOCR-VL-1.6" / "model.safetensors", size
+    )
+
+
+def test_storage_reports_ppocr_present_and_vl_missing(
+    client, app_settings, ascii_cache_home
+):
+    cache_home = ascii_cache_home / "cache"
+    for name in PPOCR_DIRS:
+        _fake_ppocr(cache_home / "official_models" / name)
+    ocr_settings.save_cache_home(str(cache_home), settings=app_settings)
+
+    storage = _storage(client)
+    assert storage["cache_home"] == str(cache_home)
+
+    ppocr = _storage_model(storage, "PP-OCRv6")
+    assert ppocr["present"] is True
+    assert ppocr["bytes"] > 0
+    items = {item["name"]: item for item in ppocr["items"]}
+    assert set(PPOCR_DIRS) <= set(items)
+    for name in PPOCR_DIRS:
+        assert items[name]["path"].endswith(name)
+        assert items[name]["present"] is True
+        assert items[name]["bytes"] > 0
+
+    vl = _storage_model(storage, "PaddleOCR-VL")
+    assert vl["present"] is False
+
+
+def test_storage_reports_vl_present_after_model_downloaded(
+    client, app_settings, ascii_cache_home
+):
+    cache_home = ascii_cache_home / "cache"
+    _fake_vl(cache_home)
+    ocr_settings.save_cache_home(str(cache_home), settings=app_settings)
+
+    vl = _storage_model(_storage(client), "PaddleOCR-VL")
+    assert vl["present"] is True
+    assert vl["bytes"] > 0
+
+
+def test_move_cache_home_moves_files_and_updates_settings(
+    client, app_settings, data_dir, ascii_cache_home
+):
+    source = ascii_cache_home / "source"
+    target = ascii_cache_home / "target"
+    target.mkdir()
+    original = _write_file(
+        source / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams", 4096
+    )
+    ocr_settings.save_cache_home(str(source), settings=app_settings)
+
+    response = client.post(MOVE_API, json={"cache_home": str(target), "migrate": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["migrated"]["bytes"] == 4096
+    moved_items = body["migrated"]["items"]
+    names = [item["name"] if isinstance(item, dict) else str(item) for item in moved_items]
+    assert names == ["PP-OCRv6_medium_det"]
+    assert body["storage"]["cache_home"] == str(target)
+
+    moved = target / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams"
+    assert moved.is_file()
+    assert moved.read_bytes() == b"x" * 4096
+    assert not original.exists()
+
+    assert _storage(client)["cache_home"] == str(target)
+    record = json.loads((data_dir / "ocr_settings.json").read_text(encoding="utf-8"))
+    assert record["cache_home"] == str(target)
+
+
+def test_move_cache_home_rejects_existing_target_entry(
+    client, app_settings, data_dir, ascii_cache_home
+):
+    source = ascii_cache_home / "source"
+    target = ascii_cache_home / "target"
+    source_file = _write_file(
+        source / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams", 1024
+    )
+    target_file = _write_file(
+        target / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams", 2048
+    )
+    ocr_settings.save_cache_home(str(source), settings=app_settings)
+
+    response = client.post(MOVE_API, json={"cache_home": str(target), "migrate": True})
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "cache_target_not_empty"
+    # 源与目标均保持原样。
+    assert source_file.read_bytes() == b"x" * 1024
+    assert target_file.read_bytes() == b"x" * 2048
+    assert _storage(client)["cache_home"] == str(source)
+    record = json.loads((data_dir / "ocr_settings.json").read_text(encoding="utf-8"))
+    assert record["cache_home"] == str(source)
+
+
+@pytest.mark.parametrize("kind", ["relative", "chinese", "file"])
+def test_move_cache_home_rejects_invalid_target(
+    kind, client, app_settings, ascii_cache_home
+):
+    source = ascii_cache_home / "source"
+    source_file = _write_file(
+        source / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams", 512
+    )
+    ocr_settings.save_cache_home(str(source), settings=app_settings)
+
+    if kind == "relative":
+        target = "relative/target"
+    elif kind == "chinese":
+        target = str(ascii_cache_home / "中文目标")
+    else:
+        target = str(_write_file(ascii_cache_home / "not-a-dir", 16))
+
+    response = client.post(MOVE_API, json={"cache_home": target, "migrate": True})
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "invalid_cache_home"
+    assert source_file.is_file()
+    assert _storage(client)["cache_home"] == str(source)
+
+
+def test_move_cache_home_without_migrate_only_saves_directory(
+    client, app_settings, data_dir, ascii_cache_home
+):
+    source = ascii_cache_home / "source"
+    target = ascii_cache_home / "target"
+    target.mkdir()
+    original = _write_file(
+        source / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams", 1024
+    )
+    ocr_settings.save_cache_home(str(source), settings=app_settings)
+
+    response = client.post(MOVE_API, json={"cache_home": str(target), "migrate": False})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["migrated"]["bytes"] == 0
+    assert not body["migrated"]["items"]
+    # 文件未移动，仅保存了新目录。
+    assert original.is_file()
+    assert not (
+        target / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams"
+    ).exists()
+    assert _storage(client)["cache_home"] == str(target)
+    record = json.loads((data_dir / "ocr_settings.json").read_text(encoding="utf-8"))
+    assert record["cache_home"] == str(target)
+
+
+def test_move_cache_home_conflicts_while_job_running(
+    client, app_settings, ascii_cache_home, monkeypatch
+):
+    from menu2db import pipeline
+
+    source = ascii_cache_home / "source"
+    source_file = _write_file(
+        source / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams", 128
+    )
+    ocr_settings.save_cache_home(str(source), settings=app_settings)
+    monkeypatch.setattr(pipeline, "has_active_jobs", lambda: True)
+
+    target = ascii_cache_home / "target"
+    target.mkdir()
+    response = client.post(MOVE_API, json={"cache_home": str(target), "migrate": True})
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "ocr_job_running"
+    assert source_file.is_file()
+    assert _storage(client)["cache_home"] == str(source)
+
+
+def test_move_cache_home_conflicts_while_download_running(
+    client, app_settings, ascii_cache_home, fake_download, reset_download
+):
+    module = _download_module()
+    source = ascii_cache_home / "source"
+    source_file = _write_file(
+        source / "official_models" / "PP-OCRv6_medium_det" / "inference.pdiparams", 256
+    )
+    ocr_settings.save_cache_home(str(source), settings=app_settings)
+
+    download_home = ascii_cache_home / "downloads"
+    fake_download.mode = "block"
+    fake_download.target_dir = _target_dir(download_home)
+    started = client.post(
+        DOWNLOAD_API, json={"model": DOWNLOAD_MODEL, "cache_home": str(download_home)}
+    )
+    assert started.status_code == 202, started.text
+    assert fake_download.started.wait(3)
+
+    target = ascii_cache_home / "target"
+    target.mkdir()
+    response = client.post(MOVE_API, json={"cache_home": str(target), "migrate": True})
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "ocr_download_running"
+    assert source_file.is_file()
+
+    fake_download.release.set()
+    _wait_for(module, lambda state: state.get("status") == "done")

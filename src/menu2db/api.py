@@ -28,6 +28,7 @@ from . import (
     ocr,
     ocr_download,
     ocr_settings,
+    ocr_storage,
     pipeline,
 )
 from .config import Settings, get_settings
@@ -52,6 +53,7 @@ from .schemas import (
     JobOut,
     LLMSettingsUpdate,
     LLMTestRequest,
+    OcrCacheMoveRequest,
     OcrDownloadRequest,
     OcrSettingsUpdate,
     OcrTestRequest,
@@ -415,6 +417,27 @@ def start_ocr_download(
 @router.get("/api/settings/ocr/download")
 def read_ocr_download() -> dict[str, Any]:
     return {"download": ocr_download.download_status()}
+
+
+@router.post("/api/settings/ocr/cache/move")
+def move_ocr_cache(
+    payload: OcrCacheMoveRequest,
+    settings: AppSettings,
+) -> dict[str, Any]:
+    try:
+        result = ocr_storage.move_cache_home(payload.cache_home, payload.migrate, settings)
+    except ocr_storage.CacheDownloadRunning as exc:
+        raise ApiError(409, "ocr_download_running", str(exc)) from exc
+    except ocr_storage.CacheJobRunning as exc:
+        raise ApiError(409, "ocr_job_running", str(exc)) from exc
+    except ocr_storage.CacheTargetNotEmpty as exc:
+        raise ApiError(409, "cache_target_not_empty", str(exc)) from exc
+    except ocr_storage.CacheMoveFailed as exc:
+        raise ApiError(500, "cache_move_failed", str(exc)) from exc
+    except ValueError as exc:
+        raise ApiError(400, "invalid_cache_home", str(exc)) from exc
+    pipeline.reset_ocr_provider()
+    return result
 
 
 # ---------------------------------------------------------------------------

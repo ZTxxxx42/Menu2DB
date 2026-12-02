@@ -135,6 +135,24 @@ uv run --extra ocr-gpu menu2db
 5. 重启服务后重试单页；页面重试会重新建立 MCP 会话，单页内部最多尝试两次。
 6. 查看启动服务的终端输出：OCR 失败以 warning 记录，未预期异常会带堆栈。
 
+### 1.9 模型缓存位置与迁移
+
+网页「OCR 引擎」弹窗会显示当前缓存目录、各模型占用与就绪状态，可据此确认模型在哪个文件夹：
+
+- **PP-OCRv6**：由检测、识别、预处理等多个模型目录组成，均位于 `OCR_CACHE_HOME/official_models` 下，合计约 300MB。
+- **PaddleOCR-VL-1.6**：位于 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，约 1.9GB。
+
+迁移到新磁盘：
+
+1. 确认当前没有识别任务或模型下载在运行，否则迁移会被拒绝（`ocr_job_running` / `ocr_download_running`）。
+2. 在「OCR 引擎」中把缓存目录改为新的纯英文可写路径。
+3. 勾选「迁移已有模型」后执行迁移；系统只迁移 `official_models`，`locks`、`temp` 等运行目录会在新位置重建，不复制旧锁文件。
+4. 目标目录需为空；非空会返回 `cache_target_not_empty`。迁移完成后重新打开弹窗，确认模型显示「就绪」，无需重新下载。
+
+也可手动迁移：停止服务后，把旧 `OCR_CACHE_HOME/official_models` 整个复制到新目录，再通过网页或 `.env` 将 `OCR_CACHE_HOME` 指向新位置。
+
+缓存目录必须是纯英文可写路径；含中文用户名等非 ASCII 字符会导致 Paddle 推理引擎初始化失败或 OCR 子进程启动后退出，迁移时同样受此限制。
+
 ## 2. 大模型配置（DeepSeek / 通义 / GLM / Ollama 等）
 
 ### 2.1 配置来源与优先级

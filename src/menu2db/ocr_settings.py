@@ -410,6 +410,7 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
     settings = settings or get_settings()
     effective = get_effective_ocr(settings)
     from .ocr_download import download_status
+    from .ocr_storage import storage_snapshot
 
     return {
         "provider": effective.provider,
@@ -419,6 +420,7 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
         "api_key_set": bool(effective.api_key),
         "available": _effective_available(effective, settings),
         "cache_home": str(get_cache_home(settings)),
+        "storage": storage_snapshot(settings),
         "download": download_status(),
         "options": [_public_option(option, settings, effective) for option in OCR_PROVIDER_OPTIONS.values()],
     }

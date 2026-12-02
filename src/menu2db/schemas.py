@@ -457,6 +457,15 @@ class OcrTestRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=500)
 
 
+class OcrCacheMoveRequest(BaseModel):
+    """缓存目录切换请求：migrate=true 时迁移已有模型，false 只保存新目录。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cache_home: str = Field(min_length=1, max_length=500)
+    migrate: bool = True
+
+
 class OcrDownloadRequest(BaseModel):
     """PaddleOCR-VL 模型下载请求：model 必须命中白名单，cache_home 可选。"""
 
