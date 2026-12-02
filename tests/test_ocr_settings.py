@@ -851,6 +851,20 @@ def test_save_ocr_settings_persists_device(tmp_path):
     assert record["api_key"] == "sk-local"
 
 
+def test_effective_device_falls_back_on_cpu_runtime(tmp_path):
+    settings = _settings(tmp_path)
+    ocr_settings.save_ocr_settings(provider="paddle_ppocr", device="gpu", settings=settings)
+
+    cpu_settings = settings.model_copy(update={"menu2db_runtime": "cpu"})
+    assert ocr_settings.get_effective_ocr(cpu_settings).device == "cpu"
+    # 保存的文件值保持不变，回退只影响有效配置。
+    record = json.loads((tmp_path / "ocr_settings.json").read_text(encoding="utf-8"))
+    assert record["device"] == "gpu"
+
+    gpu_settings = settings.model_copy(update={"menu2db_runtime": "gpu"})
+    assert ocr_settings.get_effective_ocr(gpu_settings).device == "gpu"
+
+
 def test_public_ocr_settings_runtime_and_devices(client, app_settings):
     data = client.get("/api/settings/ocr").json()
     assert data["runtime"] == "unknown"

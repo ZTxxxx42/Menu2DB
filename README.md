@@ -128,6 +128,18 @@ psql -d target_db -f sql/full-postgresql.sql
 
 应用自身的存储仍可通过 `.env` 的 `DATABASE_URL` 改用 MySQL/PostgreSQL；普通使用建议保持 SQLite。交付包与 SQL 脚本不依赖应用在线，也不要求应用保存目标库密码。
 
+## Windows 安装包
+
+普通用户可直接使用安装包，无需安装 Python 或 uv：
+
+- `Menu2DB-Setup-<版本>.exe`：当前用户安装，无需管理员权限；
+- 安装时勾选「NVIDIA GPU 运行时」才会包含 GPU 依赖（约 +5GB）；不勾选为纯 CPU 版；
+- 数据保存在 `%LOCALAPPDATA%\Menu2DB`，OCR 模型缓存默认 `C:\pdx_models`（可在 OCR 引擎下载区修改）；
+- 启动后驻留系统托盘，右键可打开界面或退出；
+- 在「OCR 引擎」里选择运行设备（自动 / CPU / GPU）；首次从 CPU 切到 GPU 需要重启 Menu2DB。
+
+构建与发布安装包见 [打包说明](docs/packaging.md)。
+
 ## 环境要求
 
 - **Python 3.13**（已 pin；PaddleOCR 目前只支持到 3.13）

@@ -12,3 +12,5 @@ data/
 samples/*
 !samples/.gitkeep
 .venv*/
+build/
+dist/

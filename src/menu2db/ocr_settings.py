@@ -154,6 +154,13 @@ def _effective_device(data: dict[str, Any] | None, settings: Settings) -> str:
     return normalize_ocr_device(settings.ocr_device) or DEFAULT_OCR_DEVICE
 
 
+def _runtime_device(device: str, settings: Settings) -> str:
+    """CPU 运行时无法使用 GPU：有效设备回退 cpu，保存的文件值不变。"""
+    if device == "gpu" and _clean_text(settings.menu2db_runtime).lower() == "cpu":
+        return "cpu"
+    return device
+
+
 def _read_settings_file(settings: Settings) -> dict[str, Any] | None:
     path = settings_path(settings)
     try:
@@ -273,7 +280,7 @@ def _effective_for(
     source: str,
     updated_at: str | None,
 ) -> EffectiveOcr:
-    device = _effective_device(data, settings)
+    device = _runtime_device(_effective_device(data, settings), settings)
     if provider in ("paddle_ppocr", "paddle_vl"):
         return _paddle_effective(
             provider, source=source, updated_at=updated_at, device=device
