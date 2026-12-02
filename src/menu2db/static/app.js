@@ -1245,23 +1245,33 @@
     optionCard.append(optionHead, optionDesc, optionHint, optionNotice);
     root.append(optionCard);
 
-    // 模型缓存：统一展示本地模型目录与占用，并支持下载和目录迁移。
-    const storageSection = make('div', 'ocr-download ocr-storage');
-    const storageHead = make('div', 'ocr-download-head');
-    const storageTitle = make('strong', 'ocr-download-title', '模型缓存');
-    const storageMeta = make('span', 'ocr-download-meta', '');
-    storageHead.append(storageTitle, storageMeta);
+    // 下载区跟随当前选中的本地引擎，一次只展示一个模型。
+    const downloadSection = make('div', 'ocr-download ocr-model-download');
+    downloadSection.hidden = true;
+    const downloadHead = make('div', 'ocr-download-head');
+    const downloadTitleWrap = make('div', 'ocr-model-download-title');
+    const downloadTitle = make('strong', 'ocr-download-title', '');
+    const downloadBadge = make('span', 'badge badge-ok ocr-download-badge', '已下载');
+    downloadBadge.hidden = true;
+    downloadTitleWrap.append(downloadTitle, downloadBadge);
+    const downloadMeta = make('span', 'ocr-download-meta', '');
+    downloadHead.append(downloadTitleWrap, downloadMeta);
 
-    const storageCurrent = make('div', 'ocr-storage-current');
-    const storageHome = make('code', 'ocr-storage-path ocr-storage-home', '—');
-    const storageHomeCopy = makeCopyButton(() => storageHome.textContent);
-    storageCurrent.append(
-      make('span', 'ocr-storage-current-label', '当前缓存目录'),
-      storageHome,
-      storageHomeCopy
-    );
+    const cacheInput = make('input');
+    cacheInput.type = 'text';
+    cacheInput.id = 'os-cache-home';
+    cacheInput.autocomplete = 'off';
+    cacheInput.spellcheck = false;
+    cacheInput.placeholder = 'C:\\pdx_models';
+    cacheInput.value = typeof data.cache_home === 'string' ? data.cache_home : '';
+    const cacheHint = make('span', 'field-hint',
+      '纯英文绝对路径（如 C:\\pdx_models），点击下载时保存。');
+    const cacheField = labelledField('下载到目录', cacheInput, cacheHint);
 
-    const storageModels = make('div', 'ocr-storage-models');
+    const downloadActions = make('div', 'ocr-download-actions');
+    const downloadButton = make('button', 'btn btn-secondary btn-sm', '下载模型');
+    downloadButton.type = 'button';
+    downloadActions.append(downloadButton);
 
     const progressBox = make('div', 'ocr-download-progress');
     progressBox.hidden = true;
@@ -1279,44 +1289,14 @@
     downloadStatus.hidden = true;
     downloadStatus.setAttribute('aria-live', 'polite');
 
-    const cacheInput = make('input');
-    cacheInput.type = 'text';
-    cacheInput.id = 'os-cache-home';
-    cacheInput.autocomplete = 'off';
-    cacheInput.spellcheck = false;
-    cacheInput.placeholder = 'C:\\pdx_models';
-    const cacheHint = make('span', 'field-hint',
-      '必须是纯英文路径（如 C:\\pdx_models），下载后识别也使用该目录。');
-    const moveBlock = make('div', 'ocr-storage-move');
-    const moveField = labelledField('缓存目录', cacheInput, cacheHint);
-    const moveCheckLabel = make('label', 'ocr-storage-check');
-    const moveCheckbox = make('input');
-    moveCheckbox.type = 'checkbox';
-    moveCheckbox.id = 'os-cache-migrate';
-    moveCheckbox.checked = true;
-    moveCheckLabel.append(
-      moveCheckbox,
-      make('span', null, '迁移已有模型到新目录（不重新下载）')
-    );
-    const moveActions = make('div', 'ocr-download-actions');
-    const moveButton = make('button', 'btn btn-secondary btn-sm', '保存并迁移');
-    moveButton.type = 'button';
-    moveActions.append(moveButton);
-    const moveStatus = make('p', 'ocr-download-status');
-    moveStatus.hidden = true;
-    moveStatus.setAttribute('aria-live', 'polite');
-    moveBlock.append(moveField, moveCheckLabel, moveActions, moveStatus);
-
-    storageSection.append(
-      storageHead,
-      storageCurrent,
-      storageModels,
+    downloadSection.append(
+      downloadHead,
+      cacheField,
+      downloadActions,
       progressBox,
-      downloadStatus,
-      make('div', 'ocr-storage-divider'),
-      moveBlock
+      downloadStatus
     );
-    root.append(storageSection);
+    optionCard.append(downloadSection);
 
     function labelledField(labelText, control, hintNode) {
       const field = make('label', 'field');
@@ -1385,35 +1365,30 @@
       optionNotice.hidden = !text;
     }
 
-    /* ---- 模型缓存、下载与目录迁移 ---- */
+    /* ---- 当前本地引擎的模型下载 ---- */
 
-    let storageState = null;
-    let modelActionButtons = new Map();
+    let downloadedById = new Map();
     let downloadState = null;
     let downloadTimer = null;
     let downloadPolling = false;
     let downloadSubmitting = false;
     let refreshedAfterDownload = false;
-    let moveInFlight = false;
+    let currentCacheHome = typeof data.cache_home === 'string' ? data.cache_home : '';
+
+    function noteDownloadedStorage(storage) {
+      if (!storage || !Array.isArray(storage.models)) return;
+      for (const model of storage.models) {
+        if (!model || model.id == null) continue;
+        const id = String(model.id);
+        if (model.present) downloadedById.set(id, true);
+        else downloadedById.delete(id);
+      }
+    }
 
     function formatMb(bytes) {
       const value = Number(bytes);
       if (!Number.isFinite(value) || value < 0) return '—';
       return (value / BYTES_PER_MB).toFixed(1);
-    }
-
-    function formatSize(bytes) {
-      const value = Number(bytes);
-      if (!Number.isFinite(value) || value < 0) return '—';
-      if (value < 1024) return `${Math.round(value)} B`;
-      const units = ['KB', 'MB', 'GB', 'TB'];
-      let size = value / 1024;
-      let index = 0;
-      while (size >= 1024 && index < units.length - 1) {
-        size /= 1024;
-        index += 1;
-      }
-      return `${size >= 10 ? size.toFixed(0) : size.toFixed(1)} ${units[index]}`;
     }
 
     function downloadPercent() {
@@ -1428,31 +1403,44 @@
       return null;
     }
 
-    function hasPresentModels() {
-      return Boolean(storageState && storageState.models.some((model) => model.present));
+    function isDownloadableModel(option) {
+      return Boolean(option &&
+        (option.id === OCR_ENGINE_LOCAL || option.id === OCR_ENGINE_VL));
     }
 
-    function syncStorageControls() {
-      const downloadRunning = Boolean(downloadState && downloadState.status === 'running');
-      const locked = downloadRunning || downloadSubmitting || moveInFlight;
+    function modelDownloadName(option) {
+      if (!option) return '';
+      if (option.id === OCR_ENGINE_LOCAL) return OCR_PP_MODEL;
+      if (option.id === OCR_ENGINE_VL) return OCR_VL_MODEL;
+      return '';
+    }
+
+    function downloadSizeText(option) {
+      if (!option) return '';
+      if (option.id === OCR_ENGINE_LOCAL) return '约 320MB';
+      if (option.id === OCR_ENGINE_VL) return '约 1.9GB';
+      return '';
+    }
+
+    function downloadButtonLabel(option) {
+      const size = downloadSizeText(option);
+      return size ? `下载模型（${size}）` : '下载模型';
+    }
+
+    function isModelDownloaded(option) {
+      if (!option) return false;
+      // PP-OCRv6 的 option.available 只代表 MCP 环境，权重是否就绪看 storage。
+      if (option.id === OCR_ENGINE_VL) {
+        return downloadedById.get(option.id) === true || option.available === true;
+      }
+      return downloadedById.get(option.id) === true;
+    }
+
+    function syncDownloadControls() {
+      const running = Boolean(downloadState && downloadState.status === 'running');
+      const locked = running || downloadSubmitting;
       cacheInput.disabled = locked;
-      moveButton.disabled = locked;
-      moveCheckbox.disabled = locked;
-      for (const buttons of modelActionButtons.values()) {
-        if (buttons.download) buttons.download.disabled = locked;
-        if (buttons.move) buttons.move.disabled = locked;
-        if (buttons.open) buttons.open.disabled = moveInFlight;
-      }
-    }
-
-    function updateMoveButton() {
-      if (moveInFlight) {
-        moveButton.textContent = '正在迁移，请勿关闭页面…';
-        return;
-      }
-      const hasModels = hasPresentModels();
-      moveButton.textContent = hasModels ? '保存并迁移' : '保存目录';
-      moveCheckLabel.hidden = !hasModels;
+      downloadButton.disabled = locked;
     }
 
     function showDownloadStatus(text, tone) {
@@ -1461,224 +1449,7 @@
       downloadStatus.hidden = !text;
     }
 
-    function showStorageStatus(text, tone) {
-      moveStatus.className = 'ocr-download-status' + (tone ? ` is-${tone}` : '');
-      moveStatus.textContent = text || '';
-      moveStatus.hidden = !text;
-    }
-
-    function fallbackCopy(text) {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.top = '-1000px';
-      area.style.opacity = '0';
-      document.body.append(area);
-      area.select();
-      let ok = false;
-      try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
-      area.remove();
-      return ok;
-    }
-
-    async function copyText(text) {
-      if (navigator.clipboard && window.isSecureContext) {
-        try {
-          await navigator.clipboard.writeText(text);
-          return true;
-        } catch (err) {
-          return fallbackCopy(text);
-        }
-      }
-      return fallbackCopy(text);
-    }
-
-    function makeCopyButton(getText) {
-      const button = make('button', 'btn btn-ghost btn-sm ocr-copy-btn', '复制');
-      button.type = 'button';
-      button.addEventListener('click', async () => {
-        const text = String(getText() || '').trim();
-        if (!text || text === '—') return;
-        const ok = await copyText(text);
-        toast(ok ? '路径已复制' : '复制失败，请手动选择路径', ok ? 'ok' : 'warn', 2200);
-      });
-      return button;
-    }
-
-    function modelDownloadName(model) {
-      if (!model) return '';
-      if (model.id === OCR_ENGINE_LOCAL) return OCR_PP_MODEL;
-      if (model.id === OCR_ENGINE_VL) return OCR_VL_MODEL;
-      return model.label || model.id;
-    }
-
-    function downloadButtonLabel(model) {
-      return model.id === OCR_ENGINE_LOCAL ? '下载模型（约 320MB）' : '下载模型（约 1.9GB）';
-    }
-
-    async function openModelFolder(model, button) {
-      if (button) button.disabled = true;
-      try {
-        const response = await api('/api/settings/ocr/models/open', {
-          method: 'POST',
-          body: { model_id: model.id },
-        });
-        const path = (response && response.path) || model.path || '';
-        toast(path ? `已打开：${path}` : '已打开模型文件夹', 'ok', 4200);
-      } catch (err) {
-        toast((err && err.message) || '无法打开模型文件夹', 'error', 6000);
-      } finally {
-        if (button && button.isConnected) button.disabled = false;
-      }
-    }
-
-    function focusCacheDir() {
-      if (cacheInput.disabled) return;
-      cacheInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      cacheInput.focus();
-      toast('更改目录将迁移全部本地模型', 'info', 3500);
-    }
-
-    function normalizeItem(item) {
-      if (typeof item === 'string') {
-        return { name: item, path: '', present: true, bytes: 0 };
-      }
-      const source = item && typeof item === 'object' ? item : {};
-      const bytes = Number(source.bytes);
-      return {
-        name: String(source.name || source.id || ''),
-        path: String(source.path || ''),
-        present: Boolean(source.present),
-        bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0,
-      };
-    }
-
-    function normalizeStorage(raw) {
-      const source = raw && typeof raw === 'object' ? raw : {};
-      let home = typeof source.cache_home === 'string' ? source.cache_home : '';
-      if (!home && typeof data.cache_home === 'string') home = data.cache_home;
-      const models = (Array.isArray(source.models) ? source.models : [])
-        .filter((model) => model && model.id != null)
-        .map((model) => {
-          const bytes = Number(model.bytes);
-          return {
-            id: String(model.id),
-            label: String(model.label || model.id),
-            path: String(model.path || ''),
-            present: Boolean(model.present),
-            bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0,
-            items: (Array.isArray(model.items) ? model.items : []).map(normalizeItem),
-          };
-        });
-      for (const expected of [
-        { id: OCR_ENGINE_LOCAL, label: 'PP-OCRv6' },
-        { id: OCR_ENGINE_VL, label: 'PaddleOCR-VL-1.6' },
-      ]) {
-        if (models.some((model) => model.id === expected.id)) continue;
-        const option = options.find((item) => item.id === expected.id);
-        models.push({
-          id: expected.id,
-          label: expected.label,
-          path: '',
-          present: Boolean(option && option.available !== false),
-          bytes: 0,
-          items: [],
-        });
-      }
-      return { cache_home: home, models };
-    }
-
-    function renderStorageModels(models) {
-      clear(storageModels);
-      modelActionButtons = new Map();
-      if (!models.length) {
-        storageModels.append(make('p', 'field-hint', '暂无本地模型缓存信息。'));
-        return;
-      }
-      for (const model of models) {
-        const card = make('div', 'ocr-storage-model');
-        const head = make('div', 'ocr-storage-model-head');
-        const sizeText = model.present ? (model.path || model.bytes ? formatSize(model.bytes) : '—') : '—';
-        head.append(
-          make('strong', 'ocr-storage-model-name', model.label),
-          make('span', `badge ${model.present ? 'badge-ok' : 'badge-ready'}`,
-            model.present ? '已就绪' : '未下载'),
-          make('span', 'ocr-storage-size', sizeText)
-        );
-        const pathRow = make('div', 'ocr-storage-path-row');
-        const path = make('code', 'ocr-storage-path', model.path || '—');
-        path.title = model.path || '';
-        const copyButton = makeCopyButton(() => model.path);
-        copyButton.disabled = !model.path;
-        pathRow.append(path, copyButton);
-        card.append(head, pathRow);
-        if (model.items.length) {
-          const list = make('div', 'ocr-storage-items');
-          for (const item of model.items) {
-            const row = make('div', 'ocr-storage-item');
-            const state = make('span',
-              `ocr-storage-item-state ${item.present ? 'is-ok' : 'is-missing'}`,
-              item.present ? '已就绪' : '未下载');
-            row.append(
-              make('code', 'ocr-storage-item-name', item.name || '—'),
-              state,
-              make('span', 'ocr-storage-size', item.present ? formatSize(item.bytes) : '—')
-            );
-            if (item.path) row.title = item.path;
-            list.append(row);
-          }
-          card.append(list);
-        }
-
-        const actions = make('div', 'ocr-storage-model-actions');
-        const buttons = {};
-        if (!model.present && (model.id === OCR_ENGINE_LOCAL || model.id === OCR_ENGINE_VL)) {
-          const download = make('button', 'btn btn-secondary btn-sm', downloadButtonLabel(model));
-          download.type = 'button';
-          download.addEventListener('click', () => startModelDownload(model));
-          buttons.download = download;
-          actions.append(download);
-        }
-        const open = make('button', 'btn btn-ghost btn-sm', '打开文件夹');
-        open.type = 'button';
-        open.hidden = !model.path;
-        open.title = model.path ? `打开 ${model.path}` : '打开模型文件夹';
-        open.addEventListener('click', () => openModelFolder(model, open));
-        buttons.open = open;
-        actions.append(open);
-
-        const move = make('button', 'btn btn-ghost btn-sm', '移动');
-        move.type = 'button';
-        move.title = '更改缓存目录将迁移全部本地模型';
-        move.addEventListener('click', focusCacheDir);
-        buttons.move = move;
-        actions.append(move);
-
-        modelActionButtons.set(model.id, buttons);
-        card.append(actions);
-        storageModels.append(card);
-      }
-    }
-
-    function applyStorage(raw, options) {
-      const opts = options || {};
-      storageState = normalizeStorage(raw);
-      const home = storageState.cache_home;
-      storageHome.textContent = home || '—';
-      storageHome.title = home || '';
-      storageHomeCopy.disabled = !home;
-      if (opts.forceInput || !cacheInput.dataset.dirty) {
-        cacheInput.value = home;
-        if (opts.forceInput) cacheInput.dataset.dirty = '';
-      }
-      renderStorageModels(storageState.models);
-      const presentCount = storageState.models.filter((model) => model.present).length;
-      storageMeta.textContent =
-        `共 ${storageState.models.length} 个本地模型 · 已就绪 ${presentCount} 个`;
-      updateMoveButton();
-      syncStorageControls();
-    }
+    noteDownloadedStorage(data.storage);
 
     function stopDownloadPolling() {
       if (!downloadTimer) return;
@@ -1690,8 +1461,46 @@
       downloadState = state && typeof state === 'object' ? state : null;
       const status = downloadState && downloadState.status ? String(downloadState.status) : 'idle';
       const running = status === 'running';
-      syncStorageControls();
+      if (status === 'done' && downloadState.model) {
+        const doneId = downloadState.model === OCR_PP_MODEL ? OCR_ENGINE_LOCAL
+          : downloadState.model === OCR_VL_MODEL ? OCR_ENGINE_VL : '';
+        if (doneId) downloadedById.set(doneId, true);
+      }
       if (running) {
+        if (!downloadTimer) downloadTimer = window.setInterval(pollDownloadStatus, 1000);
+      } else {
+        stopDownloadPolling();
+      }
+      if (status === 'done' && !refreshedAfterDownload) {
+        refreshedAfterDownload = true;
+        refreshOcrSettings();
+      }
+      const option = selectedOption();
+      const downloadable = isDownloadableModel(option);
+      downloadSection.hidden = !downloadable;
+      if (!downloadable) {
+        downloadTitle.textContent = '';
+        downloadMeta.textContent = '';
+        downloadBadge.textContent = '';
+        downloadBadge.hidden = true;
+        downloadButton.textContent = '下载模型';
+        progressBox.hidden = true;
+        progressTrack.classList.remove('is-indeterminate');
+        progressFill.style.width = '0';
+        progressTrack.removeAttribute('aria-valuenow');
+        showDownloadStatus('', '');
+        syncDownloadControls();
+        return;
+      }
+      const modelName = modelDownloadName(option);
+      downloadTitle.textContent = `下载 ${modelName}`;
+      downloadMeta.textContent = downloadSizeText(option);
+      downloadBadge.textContent = '已下载';
+      downloadBadge.hidden = !isModelDownloaded(option);
+      downloadButton.textContent = downloadButtonLabel(option);
+      const matches = !downloadState || !downloadState.model ||
+        String(downloadState.model) === modelName;
+      if (running && matches) {
         const pct = downloadPercent();
         progressBox.hidden = false;
         progressPct.textContent = pct == null ? '下载中' : `${Math.round(pct)}%`;
@@ -1705,30 +1514,23 @@
           ? `已下载 ${formatMb(downloadState.downloaded_bytes)} MB`
           : `已下载 ${formatMb(downloadState.downloaded_bytes)} MB / ` +
             `${formatMb(downloadState.total_bytes)} MB`;
-        showDownloadStatus(`正在下载 ${downloadState.model || '模型'}，下载期间请勿关闭页面。`, '');
+        showDownloadStatus(`正在下载 ${modelName}，下载期间请勿关闭页面。`, '');
       } else {
         progressBox.hidden = true;
         progressTrack.classList.remove('is-indeterminate');
         progressFill.style.width = '0';
         progressTrack.removeAttribute('aria-valuenow');
-        if (status === 'done') {
-          showDownloadStatus(
-            downloadState.model ? `下载完成：${downloadState.model}。` : '下载完成。', 'ok');
-        } else if (status === 'error') {
+        if (running) {
+          showDownloadStatus('另一个模型正在下载，请稍候…', '');
+        } else if (status === 'done' && matches) {
+          showDownloadStatus(`下载完成：${modelName}。`, 'ok');
+        } else if (status === 'error' && matches) {
           showDownloadStatus(downloadState.message || '下载失败，请稍后重试。', 'error');
         } else {
           showDownloadStatus('', '');
         }
       }
-      if (running) {
-        if (!downloadTimer) downloadTimer = window.setInterval(pollDownloadStatus, 1000);
-      } else {
-        stopDownloadPolling();
-      }
-      if (status === 'done' && !refreshedAfterDownload) {
-        refreshedAfterDownload = true;
-        refreshOcrSettings();
-      }
+      syncDownloadControls();
     }
 
     async function pollDownloadStatus() {
@@ -1736,14 +1538,14 @@
       downloadPolling = true;
       try {
         const response = await api('/api/settings/ocr/download');
-        if (!storageSection.isConnected) {
+        if (!downloadSection.isConnected) {
           stopDownloadPolling();
           return;
         }
         applyDownload(response && response.download);
       } catch (err) {
         stopDownloadPolling();
-        if (storageSection.isConnected) {
+        if (downloadSection.isConnected) {
           showDownloadStatus((err && err.message) || '无法获取下载状态。', 'error');
         }
       } finally {
@@ -1777,7 +1579,7 @@
     async function refreshOcrSettings() {
       try {
         const settings = await api('/api/settings/ocr');
-        if (!storageSection.isConnected) return;
+        if (!downloadSection.isConnected) return;
         const fresh = (Array.isArray(settings.options) ? settings.options : [])
           .filter((option) => option && option.id != null)
           .map((option) => Object.assign({}, option, { id: String(option.id) }));
@@ -1786,114 +1588,62 @@
           syncProviderOptions();
           updateProviderUI();
         }
-        if (settings.storage) {
-          applyStorage(settings.storage);
-        } else {
-          applyStorage({
-            cache_home: settings.cache_home,
-            models: storageState ? storageState.models : [],
-          });
+        noteDownloadedStorage(settings.storage);
+        if (typeof settings.cache_home === 'string') {
+          currentCacheHome = settings.cache_home;
+          if (!cacheInput.dataset.dirty) cacheInput.value = currentCacheHome;
         }
-        if (settings.download) applyDownload(settings.download);
+        applyDownload(settings.download || downloadState);
       } catch (err) {
-        // 保留「下载完成」提示；可用状态待下次打开弹窗时刷新。
+        // 保留当前下载提示；选项状态待下次打开弹窗时刷新。
       }
     }
 
-    async function startModelDownload(model) {
-      if (!model || model.present) return;
+    async function startModelDownload() {
+      const option = selectedOption();
+      if (!isDownloadableModel(option)) return;
       if (downloadSubmitting || (downloadState && downloadState.status === 'running')) return;
-      const modelName = modelDownloadName(model);
-      if (!modelName) return;
+      const modelName = modelDownloadName(option);
       const cacheHome = cacheInput.value.trim();
       if (!cacheHome) {
-        showDownloadStatus('请填写缓存目录。', 'error');
+        showDownloadStatus('请填写下载目录。', 'error');
         cacheInput.focus();
         return;
       }
       if (/[^\x00-\x7F]/.test(cacheHome)) {
-        showDownloadStatus('缓存目录必须是纯英文路径（如 C:\\pdx_models）。', 'error');
+        showDownloadStatus('下载目录必须是纯英文绝对路径（如 C:\\pdx_models）。', 'error');
         cacheInput.focus();
         return;
       }
       downloadSubmitting = true;
       refreshedAfterDownload = false;
       stopDownloadPolling();
-      syncStorageControls();
+      syncDownloadControls();
       showDownloadStatus(`正在提交 ${modelName} 下载任务…`, '');
       try {
         const response = await api('/api/settings/ocr/download', {
           method: 'POST',
           body: { model: modelName, cache_home: cacheHome },
         });
-        if (!storageSection.isConnected) return;
+        if (!downloadSection.isConnected) return;
+        currentCacheHome = cacheHome;
+        cacheInput.dataset.dirty = '';
         applyDownload(response && response.download);
       } catch (err) {
-        if (storageSection.isConnected) {
+        if (downloadSection.isConnected) {
           showDownloadStatus((err && err.message) || '下载失败，请稍后重试。', 'error');
         }
       } finally {
         downloadSubmitting = false;
-        if (storageSection.isConnected) syncStorageControls();
+        if (downloadSection.isConnected) syncDownloadControls();
       }
     }
+
+    downloadButton.addEventListener('click', startModelDownload);
 
     cacheInput.addEventListener('input', () => {
       cacheInput.dataset.dirty = '1';
       if (downloadStatus.classList.contains('is-error')) showDownloadStatus('', '');
-      if (moveStatus.classList.contains('is-error')) showStorageStatus('', '');
-    });
-
-    moveButton.addEventListener('click', async () => {
-      if (moveInFlight) return;
-      const target = cacheInput.value.trim();
-      if (!target) {
-        showStorageStatus('请填写缓存目录。', 'error');
-        cacheInput.focus();
-        return;
-      }
-      if (/[^\x00-\x7F]/.test(target)) {
-        showStorageStatus('缓存目录必须是纯英文路径（如 C:\\pdx_models）。', 'error');
-        cacheInput.focus();
-        return;
-      }
-      const migrate = hasPresentModels() && moveCheckbox.checked;
-      moveInFlight = true;
-      syncStorageControls();
-      updateMoveButton();
-      showStorageStatus(migrate ? '正在迁移，请勿关闭页面…' : '正在保存缓存目录…', '');
-      try {
-        const response = await api('/api/settings/ocr/cache/move', {
-          method: 'POST',
-          body: { cache_home: target, migrate },
-        });
-        if (!storageSection.isConnected) return;
-        if (response && response.storage) {
-          applyStorage(response.storage, { forceInput: true });
-        }
-        await refreshOcrSettings();
-        if (!storageSection.isConnected) return;
-        cacheInput.value = target;
-        cacheInput.dataset.dirty = '';
-        const migrated = response && response.migrated;
-        const bytes = Number(migrated && migrated.bytes);
-        const items = migrated && Array.isArray(migrated.items) ? migrated.items.length : 0;
-        if (migrate && Number.isFinite(bytes) && bytes > 0) {
-          showStorageStatus(`迁移完成：${items} 项，共 ${formatSize(bytes)}。`, 'ok');
-        } else {
-          showStorageStatus('缓存目录已保存。', 'ok');
-        }
-      } catch (err) {
-        if (storageSection.isConnected) {
-          showStorageStatus((err && err.message) || '保存缓存目录失败，请重试。', 'error');
-        }
-      } finally {
-        moveInFlight = false;
-        if (storageSection.isConnected) {
-          syncStorageControls();
-          updateMoveButton();
-        }
-      }
     });
 
     function appendHint(node, text) {
@@ -1982,12 +1732,12 @@
 
       if (option.id === OCR_ENGINE_VL) {
         if (option.available === false) {
-          setNotice('PaddleOCR-VL-1.6 模型尚未下载（约 1.9GB），可在下方「模型缓存」中一键下载。', 'warn');
+          setNotice('PaddleOCR-VL-1.6 模型尚未下载（约 1.9GB）。可在下方下载模型；若已下载仍提示，请检查 OCR 运行环境。', 'warn');
         } else {
           setNotice('', '');
         }
       } else if (local) {
-        setNotice('使用本地 PP-OCRv6，无需连接参数。', 'muted');
+        setNotice('使用本地 PP-OCRv6，无需连接参数。可在下方预下载模型（约 320MB）。', 'muted');
       } else if (option.available === false) {
         let text = '未检测到可用的运行环境；仍可先保存配置。';
         if (recModel) text += ` 使用前请先安装 Ollama 并执行 ollama pull ${recModel}。`;
@@ -2026,7 +1776,10 @@
       return payload;
     }
 
-    providerSelect.addEventListener('change', updateProviderUI);
+    providerSelect.addEventListener('change', () => {
+      updateProviderUI();
+      applyDownload(downloadState);
+    });
 
     for (const control of [baseInput, modelInput, keyInput]) {
       control.addEventListener('input', () => setResult(null, ''));
@@ -2095,7 +1848,6 @@
     }
 
     updateProviderUI();
-    applyStorage(data.storage);
     applyDownload(data.download);
 
     return { root, providerSelect, save, syncActions, destroy: stopDownloadPolling };

@@ -42,8 +42,8 @@ Job       {batch_id, status, total, done, running_page_id, skipped_page_ids, err
 | POST | `/api/settings/ocr/test` | 同上 | `{ok,message}`（失败也返回 200）；PaddleOCR-VL-1.6 检查 MCP 环境与模型权重，模型未缓存时返回 `ok:false` 并提示通过一键下载或放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6` |
 | POST | `/api/settings/ocr/download` | 可选 `{model?, cache_home?}`；`model` 仅接受 `PP-OCRv6` 或 `PaddleOCR-VL-1.6`；`cache_home` 为自定义缓存目录，需纯英文且可写，传入即保存到 `data/ocr_settings.json`，省略沿用当前值 | 202 `{download:{status:"running",progress,downloaded_bytes,total_bytes,message,error}}`；参数/目录非法 400 `invalid_cache_home`；已有下载任务 409 `ocr_download_running` |
 | GET | `/api/settings/ocr/download` | — | `{download:{status,progress,downloaded_bytes,total_bytes,message,error}}`，`status` 为 `idle\|running\|done\|error` |
-| POST | `/api/settings/ocr/models/open` | `{model_id}` | `{ok, path}`；未知模型 400 `model_not_found`；模型目录不存在 400 `model_path_missing` |
-| POST | `/api/settings/ocr/cache/move` | `{cache_home, migrate?}`（目标缓存目录，需纯英文且可写；`migrate=true` 时迁移已有模型） | 200 `{storage:{...}, migrated: bool}`；路径非法/非纯英文/不可写 400 `invalid_cache_home`；下载中 409 `ocr_download_running`；识别任务运行中 409 `ocr_job_running`；目标目录非空 409 `cache_target_not_empty` |
+| POST | `/api/settings/ocr/models/open` | `{model_id}` | `{ok, path}`；未知模型 400 `model_not_found`；模型目录不存在 400 `model_path_missing`；简化后的内置前端不再调用，保留兼容 |
+| POST | `/api/settings/ocr/cache/move` | `{cache_home, migrate?}`（目标缓存目录，需纯英文且可写；`migrate=true` 时迁移已有模型） | 200 `{storage:{...}, migrated: bool}`；路径非法/非纯英文/不可写 400 `invalid_cache_home`；下载中 409 `ocr_download_running`；识别任务运行中 409 `ocr_job_running`；目标目录非空 409 `cache_target_not_empty`；简化后的内置前端不再调用，保留兼容 |
 | POST | `/api/batches` | multipart：`files[]`（可多个）、可选 `title`、`extract_mode`(`ocr_llm\|vlm\|dual`) | 201 `{batch: Batch, pages: [Page]}` |
 | GET | `/api/batches` | `?limit=20&offset=0&status=` | `{batches:[Batch+{row_count,warning_count}], total}` |
 | GET | `/api/batches/{id}` | — | `{batch: Batch, pages:[Page], categories:[Category], summary: Summary, job: Job\|null}` |

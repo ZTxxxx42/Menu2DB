@@ -68,7 +68,7 @@ OCR_CACHE_HOME=C:/pdx_models
 ```
 
 - 目录不存在时会尝试创建；创建失败只记录 warning，后续子进程仍可能失败，因此要确保路径可写。
-- 也可在网页「OCR 引擎」设置中修改缓存目录，保存后写入 `data/ocr_settings.json`，覆盖 `OCR_CACHE_HOME`。该目录同样必须是纯英文、可写路径，否则 Paddle 仍会报错。
+- 也可在「OCR 引擎」的下载区填写缓存目录，点击下载时写入 `data/ocr_settings.json`，覆盖 `OCR_CACHE_HOME`。该目录同样必须是纯英文、可写路径，否则 Paddle 仍会报错。
 - 首次运行会把所选模型（示例配置为 PP-OCRv6）下载到该目录，后续启动复用缓存。
 
 ### 1.5 `OCR_DISABLE_MKLDNN`
@@ -91,7 +91,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 1. 确认 `OCR_CACHE_HOME` 可写、磁盘空间充足、网络可访问模型下载源。
 2. 临时提高超时（允许范围 10–1800 秒），例如 `OCR_TIMEOUT_SECONDS=900`，重启后重试。
-3. PP-OCRv6 成功识别一页后模型会缓存，后续启动通常明显加快；也可在「OCR 引擎」弹窗一键预下载（约 320MB），避免首次识别等待。`PaddleOCR-VL-1.6` 不会在识别时自动下载：可在网页「OCR 引擎」弹窗一键下载（支持自定义缓存目录，必须是纯英文可写路径），也可按 README「OCR 引擎」段的命令行方式把权重放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，否则识别直接报「模型未下载」。
+3. PP-OCRv6 成功识别一页后模型会缓存，后续启动通常明显加快；也可在选中 PP-OCRv6 后的下载区一键预下载（约 320MB），避免首次识别等待。`PaddleOCR-VL-1.6` 不会在识别时自动下载：可在选中该引擎后的下载区一键下载（目标目录须纯英文可写），也可按 README「OCR 引擎」段的命令行方式把权重放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，否则识别直接报「模型未下载」。
 4. PP-OCRv6 的 `OCR_MODEL` 只允许 `PP-OCRv6`；`PaddleOCR-VL-1.6` 及其他 OCR 引擎在网页「OCR 引擎」中选择。
 
 ### 1.7 OCR 引擎配置
@@ -100,7 +100,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 - **PP-OCRv6**：默认，本地 PaddleOCR MCP。
 - **自定义 OpenAI 兼容 OCR**：填 Base URL、模型名，Key 可选。
-- **PaddleOCR-VL-1.6**：已接入，与 PP-OCRv6 共用本地 PaddleOCR MCP，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）。约 1.9GB 模型可在「OCR 引擎」弹窗一键下载，支持自定义缓存目录；也可按 README「OCR 引擎」段的命令行方式下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`。缓存目录必须是纯英文可写路径。未缓存时设置页显示「未检测到」，识别直接报错，不会静默下载。下载完成后重新打开设置页即变为可用。CPU 可运行但较慢，NVIDIA GPU 明显更快（`--extra ocr-gpu`）。当前集成未启用方向校正/去扭曲，严重倾斜或倒置的手机照片识别效果可能不如 PP-OCRv6；建议先摆正图片，或该场景继续用 PP-OCRv6。该引擎仅用于 `ocr_llm` / `dual`，`vlm` 模式不受影响。「测试连接」会同时检查 MCP 环境与模型权重：模型未缓存时返回 `ok:false`，并提示一键下载或手动放入缓存目录。
+- **PaddleOCR-VL-1.6**：已接入，与 PP-OCRv6 共用本地 PaddleOCR MCP，通过 `paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）。约 1.9GB 模型可在选中该引擎后的下载区一键下载并指定缓存目录；也可按 README「OCR 引擎」段的命令行方式下载到 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`。缓存目录必须是纯英文可写路径。未缓存时设置页显示「未检测到」，识别直接报错，不会静默下载。下载完成后重新打开设置页即变为可用。CPU 可运行但较慢，NVIDIA GPU 明显更快（`--extra ocr-gpu`）。当前集成未启用方向校正/去扭曲，严重倾斜或倒置的手机照片识别效果可能不如 PP-OCRv6；建议先摆正图片，或该场景继续用 PP-OCRv6。该引擎仅用于 `ocr_llm` / `dual`，`vlm` 模式不受影响。「测试连接」会同时检查 MCP 环境与模型权重：模型未缓存时返回 `ok:false`，并提示一键下载或手动放入缓存目录。
 - **Qwen3-VL / DeepSeek-OCR**：需先安装 Ollama，并执行 `ollama pull qwen3-vl:8b` 或 `ollama pull deepseek-ocr:3b`。
 
 配置保存到本机 `data/ocr_settings.json`，切换后无需重启；密钥不回显。选择云端/自定义视觉 OCR 时，图片会发送到对应服务。
@@ -135,23 +135,23 @@ uv run --extra ocr-gpu menu2db
 5. 重启服务后重试单页；页面重试会重新建立 MCP 会话，单页内部最多尝试两次。
 6. 查看启动服务的终端输出：OCR 失败以 warning 记录，未预期异常会带堆栈。
 
-### 1.9 模型缓存位置与迁移
+### 1.9 模型下载与缓存位置
 
-网页「OCR 引擎」弹窗会显示当前缓存目录、各模型占用与就绪状态，并可通过每张模型卡的「打开文件夹」直接定位模型目录：
+在网页「OCR 引擎」中选中 PP-OCRv6 或 PaddleOCR-VL-1.6 后，该引擎选项内会显示独立的下载区：填写纯英文、可写的目标目录，点击即可一键下载；目录在点击下载时保存到 `data/ocr_settings.json`，覆盖 `OCR_CACHE_HOME`。已下载的模型显示「已下载」。
 
-- **PP-OCRv6**：由检测、识别、预处理等 6 个模型目录组成，均位于 `OCR_CACHE_HOME/official_models` 下，合计约 320MB；可在弹窗一键预下载，未预下载时首次识别会自动下载。
-- **PaddleOCR-VL-1.6**：位于 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，约 1.9GB。
+模型默认位于 `OCR_CACHE_HOME/official_models` 下：
 
-迁移到新磁盘：
+- **PP-OCRv6**：由检测、识别、预处理等 6 个模型目录组成，合计约 320MB；未预下载时首次识别会自动下载。
+- **PaddleOCR-VL-1.6**：位于 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，约 1.9GB；识别时不会自动下载，需先在下载区或命令行完成下载。
 
-1. 确认当前没有识别任务或模型下载在运行，否则迁移会被拒绝（`ocr_job_running` / `ocr_download_running`）。
-2. 在「OCR 引擎」中把缓存目录改为新的纯英文可写路径。
-3. 勾选「迁移已有模型」后执行迁移；系统只迁移 `official_models`，`locks`、`temp` 等运行目录会在新位置重建，不复制旧锁文件。
-4. 目标目录需为空；非空会返回 `cache_target_not_empty`。迁移完成后重新打开弹窗，确认模型显示「就绪」，无需重新下载。
+当前界面不提供打开文件夹或一键迁移入口。需要把模型移到新磁盘时，可手动操作：
 
-也可手动迁移：停止服务后，把旧 `OCR_CACHE_HOME/official_models` 整个复制到新目录，再通过网页或 `.env` 将 `OCR_CACHE_HOME` 指向新位置。
+1. 停止正在进行的识别与下载，并关闭服务。
+2. 把旧 `OCR_CACHE_HOME/official_models` 整个复制到新目录。
+3. 在 `.env` 中将 `OCR_CACHE_HOME` 改为新目录（或下次在下载区选择同一目录）。
+4. 重启服务，确认模型显示「已下载」。
 
-缓存目录必须是纯英文可写路径；含中文用户名等非 ASCII 字符会导致 Paddle 推理引擎初始化失败或 OCR 子进程启动后退出，迁移时同样受此限制。
+缓存目录必须是纯英文可写路径；含中文用户名等非 ASCII 字符会导致 Paddle 推理引擎初始化失败或 OCR 子进程启动后退出，手动迁移时同样受此限制。
 
 ## 2. 大模型配置（DeepSeek / 通义 / GLM / Ollama 等）
 

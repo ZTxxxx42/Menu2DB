@@ -1948,104 +1948,18 @@ body[data-page="review"] {
 .ocr-download-status.is-error { color: var(--danger); }
 .ocr-download-status.is-ok { color: var(--accent-ink); }
 
-/* OCR 引擎弹窗：模型缓存目录、模型清单与迁移 */
-.ocr-storage { gap: 8px; }
-.ocr-storage-current {
+/* OCR 引擎弹窗：当前本地引擎的内联下载区 */
+.ocr-model-download { margin-top: 2px; }
+.ocr-model-download .ocr-download-head { align-items: center; }
+.ocr-model-download-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  color: var(--ink-3);
-  font-size: 10.5px;
-}
-.ocr-storage-current-label { flex: 0 0 auto; }
-.ocr-storage-home { flex: 1 1 220px; min-width: 0; }
-.ocr-storage-path {
-  display: inline-block;
-  max-width: 100%;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--surface-3);
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  word-break: break-all;
-}
-.ocr-copy-btn { flex: 0 0 auto; padding: 1px 6px; line-height: 1.4; }
-.ocr-storage-models { display: flex; flex-direction: column; gap: 6px; }
-.ocr-storage-model {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 7px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-2);
-}
-.ocr-storage-model-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-.ocr-storage-model-name { font-size: 11.5px; font-weight: 600; color: var(--ink); }
-.ocr-storage-size {
-  margin-left: auto;
-  color: var(--ink-3);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ocr-storage-path-row {
-  display: flex;
-  align-items: flex-start;
   gap: 6px;
   min-width: 0;
 }
-.ocr-storage-path-row .ocr-storage-path { flex: 1 1 auto; min-width: 0; }
-.ocr-storage-model-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 2px;
-}
-.ocr-storage-model-actions .btn { padding: 2px 8px; font-size: 10.5px; }
-.ocr-storage-items {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 2px 0 0 2px;
-}
-.ocr-storage-item {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  flex-wrap: wrap;
-  color: var(--ink-3);
-  font-size: 10px;
-}
-.ocr-storage-item-name { color: var(--ink-2); font-family: var(--font-mono); font-size: 9.5px; }
-.ocr-storage-item-state { font-size: 9.5px; }
-.ocr-storage-item-state.is-ok { color: var(--ok); }
-.ocr-storage-item-state.is-missing { color: var(--ink-3); }
-.ocr-storage-download { margin-top: 1px; }
-.ocr-download-actions[hidden] { display: none; }
-.ocr-storage-divider { height: 1px; margin: 2px 0; background: var(--line); }
-.ocr-storage-move { display: flex; flex-direction: column; gap: 7px; }
-.ocr-storage-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-2);
-  font-size: 10.5px;
-  cursor: pointer;
-  user-select: none;
-}
-.ocr-storage-check input { margin: 0; }
-.ocr-storage-check[hidden] { display: none; }
+.ocr-model-download .badge { flex: 0 0 auto; }
+.ocr-model-download .field { gap: 4px; }
+.ocr-model-download .field-label { font-size: 11px; }
 
 .modal-actions {
   display: flex;

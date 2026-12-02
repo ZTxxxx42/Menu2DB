@@ -42,7 +42,7 @@
 
 该引擎用于 `ocr_llm` 与 `dual` 模式的本地文字识别，`vlm` 模式不受影响。「测试连接」会同时检查 MCP 环境与模型权重：模型未缓存时返回 `ok:false`，并提示通过「OCR 引擎」一键下载或放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；模型未下载时识别会直接报错，不会静默触发下载。
 
-「OCR 引擎」弹窗会统一显示 PP-OCRv6 与 PaddleOCR-VL-1.6 的缓存目录、磁盘占用与就绪状态，每张模型卡都可「打开文件夹」定位对应模型目录。PP-OCRv6 也可一键预下载（约 320MB，含检测、识别、预处理 6 个模型目录），PaddleOCR-VL-1.6 约 1.9GB。更改缓存目录时可勾选「迁移已有模型」，把全部本地模型移动到新目录，避免重新下载；迁移只处理 `official_models`，锁文件与临时目录会在新位置重建。缓存目录必须是纯英文可写路径。
+选中 PP-OCRv6 或 PaddleOCR-VL-1.6 后，其选项内会显示独立的下载区：填写纯英文、可写的目标目录，点击即可一键下载。目录在点击下载时保存到 `data/ocr_settings.json`，覆盖 `OCR_CACHE_HOME`；模型已下载时显示「已下载」。PP-OCRv6 约 320MB（含检测、识别、预处理 6 个模型目录），PaddleOCR-VL-1.6 约 1.9GB。界面不提供统一的缓存面板、打开文件夹或迁移入口；更换目录后如需复用旧模型，可按上文命令行方式重新下载，或手动复制 `official_models` 后使用。
 
 配置保存在本机 `data/ocr_settings.json`，Key 不回显。`ocr_llm` / `dual` 都使用所选引擎。
 
@@ -160,7 +160,7 @@ uv run --extra ocr-gpu menu2db
 
 可用 `uv run --extra ocr-gpu python -c "import paddle; print(paddle.device.is_compiled_with_cuda())"` 确认输出 `True`。不要交替使用 `--extra ocr` 与 `--extra ocr-gpu` 启动，否则 uv 会切换 Paddle 版本。
 
-`PP-OCRv6` 首次使用时会自动将其模型下载到 `OCR_CACHE_HOME`；`PaddleOCR-VL-1.6` 不会在识别时自动下载，可在「OCR 引擎」弹窗一键下载，或按上文命令行方式预先放入缓存目录。模型缓存目录也可在网页 OCR 引擎设置中覆盖 `OCR_CACHE_HOME`（保存到 `data/ocr_settings.json`），同样必须是纯英文路径。
+`PP-OCRv6` 首次使用时会自动将其模型下载到 `OCR_CACHE_HOME`；`PaddleOCR-VL-1.6` 不会在识别时自动下载，可在「OCR 引擎」弹窗一键下载，或按上文命令行方式预先放入缓存目录。模型缓存目录也可在「OCR 引擎」下载区指定，点击下载时保存到 `data/ocr_settings.json` 并覆盖 `OCR_CACHE_HOME`，同样必须是纯英文路径。
 
 ## 配置项
 
