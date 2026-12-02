@@ -27,6 +27,7 @@ from . import (
     normalize,
     ocr,
     ocr_download,
+    ocr_runtime,
     ocr_settings,
     ocr_storage,
     pipeline,
@@ -56,6 +57,7 @@ from .schemas import (
     OcrCacheMoveRequest,
     OcrDownloadRequest,
     OcrModelOpenRequest,
+    OcrRuntimeDownloadRequest,
     OcrSettingsUpdate,
     OcrTestRequest,
     PageDetailOut,
@@ -350,7 +352,9 @@ def test_llm_settings(
 
 @router.get("/api/settings/ocr")
 def read_ocr_settings(settings: AppSettings) -> dict[str, Any]:
-    return ocr_settings.public_ocr_settings(settings)
+    result = ocr_settings.public_ocr_settings(settings)
+    result["ocr_runtime"] = ocr_runtime.runtime_status(settings)
+    return result
 
 
 @router.put("/api/settings/ocr")
@@ -428,6 +432,32 @@ def start_ocr_download(
 @router.get("/api/settings/ocr/download")
 def read_ocr_download() -> dict[str, Any]:
     return {"download": ocr_download.download_status()}
+
+
+@router.get("/api/settings/ocr/runtime")
+def read_ocr_runtime(settings: AppSettings) -> dict[str, Any]:
+    return {"ocr_runtime": ocr_runtime.runtime_status(settings)}
+
+
+@router.post("/api/settings/ocr/runtime/download", status_code=202)
+def start_ocr_runtime_download(
+    payload: OcrRuntimeDownloadRequest | None = None,
+) -> dict[str, Any]:
+    target = payload.target if payload is not None else "ocr_cpu"
+    try:
+        ocr_runtime.start_download(target)
+    except ValueError as exc:
+        raise ApiError(400, "runtime_manifest_missing", str(exc)) from exc
+    except RuntimeError as exc:
+        raise ApiError(409, "runtime_download_running", str(exc)) from exc
+    except ocr_runtime.RuntimeDownloadError as exc:
+        raise ApiError(500, "runtime_download_failed", str(exc)) from exc
+    return {"ocr_runtime": ocr_runtime.runtime_status()}
+
+
+@router.get("/api/settings/ocr/runtime/download")
+def read_ocr_runtime_download(settings: AppSettings) -> dict[str, Any]:
+    return {"ocr_runtime": ocr_runtime.runtime_status(settings)}
 
 
 @router.post("/api/settings/ocr/models/open")

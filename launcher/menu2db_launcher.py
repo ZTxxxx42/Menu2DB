@@ -16,20 +16,26 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import http.client
 import json
 import locale
 import logging
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import webbrowser
+import zipfile
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 APP_NAME = "Menu2DB"
@@ -46,10 +52,13 @@ DEVICE_CHOICES = ("auto", "cpu", "gpu")
 ENV_FILENAME = ".env"
 RUNTIME_CPU = "cpu"
 RUNTIME_GPU = "gpu"
+RUNTIME_BASE_NAME = "runtime-base"
+MANIFEST_FILENAME = "manifest.json"
 SERVER_LOG_MAX_BYTES = 10 * 1024 * 1024
 SERVER_LOG_BACKUPS = 3
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+DOWNLOAD_CHUNK_BYTES = 256 * 1024
 
 _DEV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -119,6 +128,9 @@ HOME_DIR = _local_appdata() / APP_NAME
 DATA_DIR = HOME_DIR / "data"
 LOG_DIR = HOME_DIR / "logs"
 ENV_PATH = HOME_DIR / ".env"
+RUNTIME_BASE_DIR = INSTALL_DIR / RUNTIME_BASE_NAME
+RUNTIME_BASE_PYTHON = RUNTIME_BASE_DIR / "python" / "python.exe"
+MANIFEST_PATH = INSTALL_DIR / MANIFEST_FILENAME
 LAUNCHER_LOG = LOG_DIR / "launcher.log"
 SERVER_OUT_LOG = LOG_DIR / "server.out.log"
 SERVER_ERR_LOG = LOG_DIR / "server.err.log"
@@ -246,44 +258,434 @@ def _read_ocr_device(data_dir: Path) -> str:
     return device
 
 
-def _runtime_python(kind: str) -> Path:
-    return INSTALL_DIR / f"runtime-{kind}" / "python" / "python.exe"
+class _DownloadError(RuntimeError):
+    pass
 
 
-def _runtime_version(kind: str) -> str | None:
-    return _read_version(INSTALL_DIR / f"runtime-{kind}" / "version.txt")
+class _DownloadCancelled(RuntimeError):
+    pass
 
 
-def _select_runtime(device: str) -> tuple[str, bool, str | None]:
-    """返回 (runtime, gpu_available, notice)。
+class _DownloadState:
+    def __init__(self) -> None:
+        self.downloaded = 0
+        self.total = 0
+        self.speed = 0.0
+        self.status = "准备下载"
+        self.error: str | None = None
+        self.done = False
+        self.canceled = False
 
-    偏好 GPU 但组件缺失、或 GPU 运行时与程序版本不一致时回退 CPU，
-    notice 用于日志/托盘提示（同时会把生效 OCR_DEVICE 改为 cpu）。
-    """
-    app_version = _read_version(INSTALL_DIR / "version.txt")
-    gpu_python = _runtime_python(RUNTIME_GPU)
-    gpu_available = gpu_python.is_file()
-    notice: str | None = None
-    if device == "gpu":
-        if not gpu_available:
-            notice = "未安装 GPU 运行时，已使用 CPU；如需 GPU 请重新安装并勾选组件"
-            logger.warning("%s（缺少 %s）", notice, gpu_python)
-            return RUNTIME_CPU, False, notice
-        gpu_version = _runtime_version(RUNTIME_GPU)
-        if app_version and gpu_version and app_version != gpu_version:
-            notice = (
-                f"GPU 运行时版本 {gpu_version} 与程序 {app_version} 不一致，"
-                "已使用 CPU；请重新安装并勾选 GPU 组件"
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_extract_zip(zip_path: Path, dest: Path) -> None:
+    """解压运行时 zip，拒绝绝对路径、盘符、.. 与符号链接（防 zip slip）。"""
+    dest_root = dest.resolve()
+    with zipfile.ZipFile(zip_path) as archive:
+        for member in archive.infolist():
+            raw = member.filename.replace("\\", "/")
+            if not raw or raw in (".", "./"):
+                continue
+            pure = PurePosixPath(raw)
+            if pure.is_absolute() or any(part in ("..", "") for part in pure.parts):
+                raise _DownloadError(f"压缩包包含非法路径：{member.filename}")
+            if pure.parts and ":" in pure.parts[0]:
+                raise _DownloadError(f"压缩包包含盘符路径：{member.filename}")
+            mode = (member.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise _DownloadError(f"压缩包包含符号链接：{member.filename}")
+            target = (dest_root / Path(*pure.parts)).resolve()
+            if not target.is_relative_to(dest_root):
+                raise _DownloadError(f"压缩包路径越界：{member.filename}")
+            if member.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as source, open(target, "wb") as output:
+                shutil.copyfileobj(source, output)
+
+
+def _download_opener(url: str) -> urllib.request.OpenerDirector:
+    """Local downloads bypass system proxies; GitHub uses the system proxy."""
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener()
+
+
+def _stream_download(
+    url: str,
+    part: Path,
+    existing: int,
+    expected_size: int,
+    state: _DownloadState,
+    cancel_event: threading.Event,
+) -> int:
+    headers = {"User-Agent": f"{APP_NAME}-Launcher"}
+    if existing:
+        headers["Range"] = f"bytes={existing}-"
+    request = urllib.request.Request(url, headers=headers)
+    opener = _download_opener(url)
+    try:
+        response = opener.open(request, timeout=30)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 416 and existing:
+            part.unlink(missing_ok=True)
+            existing = 0
+            response = opener.open(
+                urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}-Launcher"}),
+                timeout=30,
             )
-            logger.warning(notice)
-            return RUNTIME_CPU, True, notice
-        return RUNTIME_GPU, True, None
-    cpu_version = _runtime_version(RUNTIME_CPU)
-    if app_version and cpu_version and app_version != cpu_version:
-        logger.warning(
-            "CPU 运行时版本 %s 与程序 %s 不一致，建议重新安装", cpu_version, app_version
+        else:
+            raise
+    with response:
+        status = getattr(response, "status", 200)
+        if existing and status == 206:
+            mode = "ab"
+        else:
+            mode = "wb"
+            existing = 0
+        if expected_size <= 0:
+            length = str(response.headers.get("Content-Length") or "").strip()
+            if length.isdigit():
+                expected_size = int(length) + existing
+        state.total = expected_size
+        state.downloaded = existing
+        last_time = time.monotonic()
+        last_bytes = existing
+        with part.open(mode) as handle:
+            while True:
+                if cancel_event.is_set():
+                    raise _DownloadCancelled()
+                chunk = response.read(DOWNLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                existing += len(chunk)
+                state.downloaded = existing
+                now = time.monotonic()
+                if now - last_time >= 0.3:
+                    state.speed = (existing - last_bytes) / max(now - last_time, 0.001)
+                    last_time = now
+                    last_bytes = existing
+                if expected_size and existing > expected_size:
+                    raise _DownloadError("服务器返回的数据超过 manifest 声明大小")
+        state.speed = 0.0
+    return existing
+
+
+def _download_worker(
+    pkg: dict[str, Any],
+    target_dir: Path,
+    state: _DownloadState,
+    cancel_event: threading.Event,
+) -> None:
+    url = str(pkg.get("url") or "").strip()
+    expected_size = int(pkg.get("size") or 0)
+    expected_sha = str(pkg.get("sha256") or "").strip().lower()
+    part = target_dir.with_name(target_dir.name + ".zip.part")
+    try:
+        if not url:
+            raise _DownloadError("manifest 缺少下载 URL")
+        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        if expected_size and part.exists() and part.stat().st_size > expected_size:
+            part.unlink(missing_ok=True)
+        existing = part.stat().st_size if part.exists() else 0
+        if not (existing and expected_size and existing == expected_size):
+            state.status = "正在下载"
+            _stream_download(url, part, existing, expected_size, state, cancel_event)
+        if cancel_event.is_set():
+            raise _DownloadCancelled()
+        actual_size = part.stat().st_size
+        if expected_size and actual_size != expected_size:
+            raise _DownloadError(f"下载大小不符：{actual_size} != {expected_size}")
+        state.status = "正在校验"
+        if expected_sha:
+            actual_sha = _sha256_file(part)
+            if actual_sha != expected_sha:
+                part.unlink(missing_ok=True)
+                raise _DownloadError("SHA256 校验失败，已删除临时文件")
+        state.status = "正在解压"
+        temp = target_dir.with_name(target_dir.name + ".tmp")
+        if temp.exists():
+            shutil.rmtree(temp)
+        temp.mkdir(parents=True)
+        _safe_extract_zip(part, temp)
+        if target_dir.exists():
+            shutil.rmtree(target_dir)
+        shutil.move(str(temp), str(target_dir))
+        part.unlink(missing_ok=True)
+        state.status = "下载完成"
+        state.done = True
+        logger.info("运行时下载完成：%s -> %s", url, target_dir)
+    except _DownloadCancelled:
+        state.canceled = True
+        state.status = "已取消"
+        logger.info("用户取消运行时下载")
+    except Exception as exc:
+        state.error = str(exc)
+        state.status = "下载失败"
+        logger.exception("运行时下载失败")
+
+
+def _show_download_window(pkg: dict[str, Any], target_dir: Path) -> bool:
+    try:
+        import tkinter as tk
+        from tkinter import messagebox, ttk
+    except Exception:
+        logger.exception("tkinter 不可用，无法显示下载窗口")
+        _show_message(APP_NAME, f"无法打开下载窗口，请查看日志：{LAUNCHER_LOG}", error=True)
+        return False
+
+    filename = str(
+        pkg.get("file")
+        or Path(urllib.parse.urlparse(str(pkg.get("url") or "")).path).name
+        or "runtime-base.zip"
+    )
+    total = int(pkg.get("size") or 0)
+    state = _DownloadState()
+    cancel_event = threading.Event()
+
+    root = tk.Tk()
+    root.title(f"{APP_NAME} - 下载运行组件")
+    root.resizable(False, False)
+    frame = ttk.Frame(root, padding=16)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text="首次启动需要下载运行组件，请保持网络连接。").pack(anchor="w")
+    ttk.Label(frame, text=f"文件：{filename}").pack(anchor="w", pady=(8, 0))
+    progress = ttk.Progressbar(frame, orient="horizontal", length=440, mode="determinate", maximum=100)
+    progress.pack(fill="x", pady=10)
+    detail = ttk.Label(frame, text="准备下载…")
+    detail.pack(anchor="w")
+    ttk.Label(
+        frame,
+        text=f"总大小：{total / 1024 / 1024:.1f} MB" if total else "",
+    ).pack(anchor="w", pady=(4, 12))
+    cancel_button = ttk.Button(frame, text="取消")
+
+    def start_worker() -> None:
+        state.downloaded = 0
+        state.total = total
+        state.speed = 0.0
+        state.status = "正在下载"
+        state.error = None
+        state.done = False
+        state.canceled = False
+        cancel_event.clear()
+        threading.Thread(
+            target=_download_worker,
+            args=(pkg, target_dir, state, cancel_event),
+            name="menu2db-runtime-download",
+            daemon=True,
+        ).start()
+
+    def cancel() -> None:
+        cancel_event.set()
+        logger.info("用户取消运行时下载")
+        root.destroy()
+
+    def poll() -> None:
+        if state.done or cancel_event.is_set():
+            root.destroy()
+            return
+        if state.error:
+            retry = messagebox.askretrycancel(
+                "下载失败",
+                f"{state.error}\n\n日志：{LAUNCHER_LOG}\n是否重试？",
+                parent=root,
+            )
+            if retry:
+                start_worker()
+                root.after(150, poll)
+            else:
+                root.destroy()
+            return
+        percent = min(100.0, state.downloaded * 100.0 / state.total) if state.total else 0.0
+        progress["value"] = percent
+        if state.total:
+            detail["text"] = (
+                f"{state.status}  {state.downloaded / 1024 / 1024:.1f} / "
+                f"{state.total / 1024 / 1024:.1f} MB  ({percent:.1f}%)  "
+                f"{state.speed / 1024 / 1024:.1f} MB/s"
+            )
+        else:
+            detail["text"] = (
+                f"{state.status}  {state.downloaded / 1024 / 1024:.1f} MB  "
+                f"{state.speed / 1024 / 1024:.1f} MB/s"
+            )
+        root.after(150, poll)
+
+    cancel_button.configure(command=cancel)
+    cancel_button.pack(anchor="e")
+    root.protocol("WM_DELETE_WINDOW", cancel)
+    start_worker()
+    root.after(150, poll)
+    root.mainloop()
+    if not state.done:
+        logger.warning("运行时下载未完成：%s", state.error or state.status)
+    return state.done and not state.canceled
+
+
+def _manifest_candidates() -> tuple[Path, ...]:
+    return (MANIFEST_PATH, HOME_DIR / MANIFEST_FILENAME)
+
+
+def _read_manifest() -> tuple[dict[str, Any] | None, Path | None]:
+    for path in _manifest_candidates():
+        try:
+            data = json.loads(_read_text(path))
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            logger.warning("读取 manifest 失败：%s", path, exc_info=True)
+            continue
+        if isinstance(data, dict):
+            return data, path
+    return None, None
+
+
+def _manifest_package(data: dict[str, Any], key: str) -> dict[str, Any] | None:
+    packages = data.get("packages")
+    if isinstance(packages, dict) and isinstance(packages.get(key), dict):
+        return dict(packages[key])
+    if isinstance(data.get(key), dict):
+        return dict(data[key])
+    return None
+
+
+def _package_url(data: dict[str, Any], pkg: dict[str, Any]) -> str:
+    url = str(pkg.get("url") or "").strip()
+    if url:
+        return url
+    filename = str(pkg.get("file") or "").strip()
+    base = str(data.get("base_url") or "").strip()
+    if filename and base:
+        return base.rstrip("/") + "/" + filename
+    return ""
+
+
+def _runtime_base_ready(app_version: str | None) -> bool:
+    if not RUNTIME_BASE_PYTHON.is_file():
+        return False
+    base_version = _read_version(RUNTIME_BASE_DIR / "version.txt")
+    if app_version and base_version and base_version != app_version:
+        logger.warning("runtime-base 版本 %s 与程序 %s 不一致，将重新下载", base_version, app_version)
+        return False
+    return True
+
+
+def _ensure_runtime_base(app_version: str | None) -> bool:
+    if _runtime_base_ready(app_version):
+        return True
+    data, manifest_path = _read_manifest()
+    if not data:
+        logger.error("找不到 manifest.json：%s", ", ".join(str(p) for p in _manifest_candidates()))
+        _show_message(
+            APP_NAME,
+            f"缺少 {MANIFEST_FILENAME}，无法下载运行组件。\n日志：{LAUNCHER_LOG}",
+            error=True,
         )
-    return RUNTIME_CPU, gpu_available, None
+        return False
+    logger.info("使用 manifest：%s", manifest_path)
+    pkg = _manifest_package(data, "base")
+    if not pkg:
+        _show_message(APP_NAME, "manifest 缺少 base 运行组件，请重新安装。", error=True)
+        return False
+    url = _package_url(data, pkg)
+    if not url:
+        _show_message(APP_NAME, "manifest 缺少 base 下载地址，请重新安装。", error=True)
+        return False
+    pkg["url"] = url
+    return _show_download_window(pkg, RUNTIME_BASE_DIR)
+
+
+def _legacy_runtime_candidates() -> list[tuple[Path, Path, str]]:
+    result: list[tuple[Path, Path, str]] = []
+    for kind in (RUNTIME_CPU, RUNTIME_GPU):
+        runtime_dir = INSTALL_DIR / f"runtime-{kind}"
+        python = runtime_dir / "python" / "python.exe"
+        if python.is_file():
+            result.append((python, runtime_dir, kind))
+    return result
+
+
+def _ocr_kind_from_python(python: Path, fallback: str) -> str:
+    site = python.parent / "Lib" / "site-packages"
+    try:
+        if any(site.glob("paddlepaddle_gpu-*.dist-info")):
+            return RUNTIME_GPU
+        if any(site.glob("nvidia_cudnn_cu12-*.dist-info")):
+            return RUNTIME_GPU
+    except OSError:
+        pass
+    return fallback
+
+
+def _ocr_installed(python: Path) -> bool:
+    site = python.parent / "Lib" / "site-packages"
+    try:
+        return any(site.glob("paddlepaddle-*.dist-info")) or any(
+            site.glob("paddlepaddle_gpu-*.dist-info")
+        )
+    except OSError:
+        return False
+
+
+def _select_runtime(
+    device: str,
+) -> tuple[Path, str, str, str | None] | None:
+    """返回 (python, runtime_kind, effective_device, notice)；不可用时返回 None。"""
+    app_version = _read_version(INSTALL_DIR / "version.txt")
+    candidates: list[tuple[Path, Path, str]] = []
+    downloaded = False
+    if RUNTIME_BASE_PYTHON.is_file() and _runtime_base_ready(app_version):
+        candidates.append((RUNTIME_BASE_PYTHON, RUNTIME_BASE_DIR, RUNTIME_CPU))
+    candidates.extend(_legacy_runtime_candidates())
+    if not candidates:
+        if not _ensure_runtime_base(app_version):
+            return None
+        downloaded = True
+        candidates.append((RUNTIME_BASE_PYTHON, RUNTIME_BASE_DIR, RUNTIME_CPU))
+
+    valid: list[tuple[Path, Path, str]] = []
+    for python, runtime_dir, kind in candidates:
+        runtime_version = _read_version(runtime_dir / "version.txt")
+        if app_version and runtime_version and runtime_version != app_version:
+            logger.warning("%s 运行时版本 %s 与程序 %s 不一致，跳过", kind, runtime_version, app_version)
+            continue
+        valid.append((python, runtime_dir, kind))
+    if not valid:
+        if downloaded:
+            logger.error("下载的 runtime-base 版本与程序 %s 不一致", app_version)
+            return None
+        if not _ensure_runtime_base(app_version):
+            return None
+        base_version = _read_version(RUNTIME_BASE_DIR / "version.txt")
+        if app_version and base_version and base_version != app_version:
+            logger.error("runtime-base 版本 %s 与程序 %s 不一致", base_version, app_version)
+            return None
+        valid = [(RUNTIME_BASE_PYTHON, RUNTIME_BASE_DIR, RUNTIME_CPU)]
+
+    python, runtime_dir, kind = valid[0]
+    if runtime_dir == RUNTIME_BASE_DIR:
+        kind = _ocr_kind_from_python(python, RUNTIME_CPU)
+        if not _ocr_installed(python):
+            logger.info("OCR 运行时未安装；可在应用内按需下载 OCR 组件")
+
+    notice: str | None = None
+    effective_device = device
+    if device == "gpu" and kind != RUNTIME_GPU:
+        notice = "GPU OCR 运行时未安装，已使用 CPU；请在应用内下载 GPU 组件"
+        logger.warning(notice)
+        effective_device = "cpu"
+    return python, kind, effective_device, notice
 
 
 def _read_env_values() -> dict[str, str]:
@@ -639,12 +1041,17 @@ def _start_server(
     env["DATA_DIR"] = str(data_dir)
     env.setdefault("DATABASE_URL", "sqlite:///" + (data_dir / "menu2db.db").as_posix())
     env["MENU2DB_INSTALL_DIR"] = str(INSTALL_DIR)
+    site_packages = python.parent / "Lib" / "site-packages"
+    env["MENU2DB_SITE_PACKAGES"] = str(site_packages)
+    manifest = next((path for path in _manifest_candidates() if path.is_file()), None)
+    if manifest is not None:
+        env["MENU2DB_MANIFEST"] = str(manifest)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     # 运行时已清理 __pycache__，禁止运行期再生成缓存以保持安装体积。
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PATH"] = os.pathsep.join(
-        [str(python.parent), str(python.parent / "Lib" / "site-packages"), env.get("PATH", "")]
+        [str(python.parent), str(site_packages), env.get("PATH", "")]
     )
 
     job, kernel32 = _create_job_object()
@@ -851,9 +1258,17 @@ def run(argv: list[str] | None = None) -> int:
         raw_data_dir = existing_env.get("DATA_DIR", "").strip()
         data_dir = _resolve_data_dir(raw_data_dir) if raw_data_dir else DATA_DIR
         device = _read_ocr_device(data_dir)
-        runtime, _, notice = _select_runtime(device)
-        # GPU 缺失或版本不一致而回退 CPU 时，生效设备同步为 cpu。
-        effective_device = "cpu" if device == "gpu" and runtime == RUNTIME_CPU else device
+        selected = _select_runtime(device)
+        if selected is None:
+            logger.error("运行组件不可用，启动中止")
+            if not args.no_tray:
+                _show_message(
+                    APP_NAME,
+                    f"运行组件未就绪，无法启动。\n日志：{LAUNCHER_LOG}",
+                    error=True,
+                )
+            return 1
+        python, runtime, effective_device, notice = selected
         if notice:
             logger.warning(notice)
 
@@ -876,7 +1291,6 @@ def run(argv: list[str] | None = None) -> int:
             env_values.get("OCR_CACHE_HOME", ""),
         )
 
-        python = _runtime_python(runtime)
         proc, job, kernel32, out_handle, err_handle = _start_server(
             python, port, runtime, env_values, data_dir
         )

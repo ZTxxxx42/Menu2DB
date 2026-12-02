@@ -485,6 +485,14 @@ class OcrDownloadRequest(BaseModel):
     cache_home: str | None = Field(default=None, max_length=500)
 
 
+class OcrRuntimeDownloadRequest(BaseModel):
+    """本地 OCR 运行时下载请求：只接受 ocr_cpu / ocr_gpu，默认 CPU 版。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target: Literal["ocr_cpu", "ocr_gpu"] = "ocr_cpu"
+
+
 class DraftItemCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

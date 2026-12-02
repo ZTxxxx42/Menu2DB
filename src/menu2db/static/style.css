@@ -1963,6 +1963,20 @@ body[data-page="review"] {
 .ocr-model-download .field { gap: 4px; }
 .ocr-model-download .field-label { font-size: 11px; }
 
+/* OCR 引擎弹窗：本地 OCR 运行时按需下载 */
+.ocr-runtime { margin-top: 2px; }
+.ocr-runtime .ocr-download-head { align-items: center; }
+.ocr-runtime-state {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ocr-runtime-state[hidden] { display: none; }
+.ocr-runtime-state.is-ok { color: var(--ok); font-weight: 600; }
+.ocr-runtime .ocr-download-meta { white-space: nowrap; }
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

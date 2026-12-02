@@ -33,6 +33,9 @@ param(
     [string]$Version = "",
     [switch]$SkipGpu,
     [switch]$SkipInno,
+    [switch]$Online,
+    [switch]$Offline,
+    [string]$Repo = "ZTxxxx42/Menu2DB",
     [string]$PythonVersion = "3.13"
 )
 
@@ -351,6 +354,448 @@ function Optimize-Runtime {
     Write-Info "$Label runtime optimization OK (imports + cuda=$expectedCuda)"
 }
 
+function Optimize-BaseRuntime {
+    param([string]$RuntimeDir, [string]$Label)
+    $pythonDir = Join-Path $RuntimeDir "python"
+    $pythonExe = Join-Path $pythonDir "python.exe"
+    $sitePackages = Join-Path $pythonDir "Lib\site-packages"
+    Assert-File $pythonExe "$Label python.exe"
+    Write-Step "Optimizing $Label runtime (safe cleanup, no OCR)"
+
+    Remove-PathWithRetry -Path (Join-Path $sitePackages "pip") -Attempts 6
+    Get-ChildItem -LiteralPath $sitePackages -Directory -Filter "pip-*.dist-info" -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-PathWithRetry -Path $_.FullName -Attempts 6 }
+    $cacheDirs = @(Get-ChildItem -LiteralPath $pythonDir\Lib -Directory -Recurse -Filter "__pycache__" -ErrorAction SilentlyContinue)
+    foreach ($dir in @($cacheDirs | Sort-Object FullName -Unique | Sort-Object { $_.FullName.Length } -Descending)) {
+        Remove-PathWithRetry -Path $dir.FullName -Attempts 3
+    }
+    foreach ($name in @("idlelib", "turtledemo", "ensurepip", "venv", "tkinter")) {
+        Remove-PathWithRetry -Path (Join-Path $pythonDir "Lib\$name") -Attempts 4
+    }
+    Remove-PathWithRetry -Path (Join-Path $pythonDir "tcl") -Attempts 4
+    foreach ($dll in @("_tkinter.pyd", "tcl86t.dll", "tk86t.dll")) {
+        Remove-PathWithRetry -Path (Join-Path $pythonDir "DLLs\$dll") -Attempts 3
+    }
+    $scriptsDir = Join-Path $pythonDir "Scripts"
+    if (Test-Path -LiteralPath $scriptsDir) {
+        Get-ChildItem -LiteralPath $scriptsDir -Filter "pip*.exe" -File -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-PathWithRetry -Path $_.FullName -Attempts 3 }
+    }
+
+    $probe = & $pythonExe -c "import fastapi, sqlalchemy, uvicorn, menu2db; import importlib.util; print('paddle=' + str(importlib.util.find_spec('paddle') is not None)); print('base-ok')"
+    if ($LASTEXITCODE -ne 0) {
+        Fail "$Label base runtime import check failed (fastapi/sqlalchemy/uvicorn/menu2db)."
+    }
+    $probeText = ($probe -join "`n")
+    if ($probeText -notmatch "(?m)^paddle=False\r?$" -or $probeText -notmatch "(?m)^base-ok\r?$") {
+        Fail "$Label base runtime is not clean: $probeText"
+    }
+    Write-Info "$Label base runtime optimization OK (no paddle)"
+}
+
+function New-ZipFromDirectory {
+    param([string]$Source, [string]$Destination)
+    if (-not (Test-Path -LiteralPath $Source)) { Fail "zip source not found: $Source" }
+    Remove-PathWithRetry -Path $Destination
+    $tar = Join-Path $env:SystemRoot "System32\tar.exe"
+    $created = $false
+    if (Test-Path -LiteralPath $tar) {
+        & $tar -a -c -f $Destination -C $Source .
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $Destination)) {
+            $created = $true
+        }
+    }
+    if (-not $created) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $Source, $Destination, [System.IO.Compression.CompressionLevel]::Optimal, $true
+        )
+    }
+    Assert-File $Destination "zip"
+}
+
+function Compare-Runtime {
+    param(
+        [string]$PythonRoot,
+        [string]$BaseDir,
+        [string]$FullDir,
+        [string]$OverlayDir,
+        [string]$Label
+    )
+    Write-Step "Diffing $Label runtime (site-packages overlay)"
+    $diffScript = Join-Path $BuildDir "diff_runtime.py"
+    $scriptText = @'
+import hashlib
+import shutil
+import sys
+import time
+from pathlib import Path
+
+base = Path(sys.argv[1])
+full = Path(sys.argv[2])
+overlay = Path(sys.argv[3])
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+base_map = {}
+for path in base.rglob("*"):
+    if path.is_file():
+        base_map[path.relative_to(base).as_posix()] = sha256(path)
+
+if overlay.exists():
+    shutil.rmtree(overlay)
+overlay.mkdir(parents=True)
+count = 0
+total = 0
+for path in full.rglob("*"):
+    if not path.is_file():
+        continue
+    rel = path.relative_to(full)
+    key = rel.as_posix()
+    if base_map.get(key) == sha256(path):
+        continue
+    dest = overlay / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(10):
+        try:
+            shutil.copy2(path, dest)
+            break
+        except OSError:
+            if attempt == 9:
+                raise
+            time.sleep(1)
+    count += 1
+    total += dest.stat().st_size
+print("overlay_files=" + str(count))
+print("overlay_bytes=" + str(total))
+'@
+    Set-ContentWithRetry -Path $diffScript -Value $scriptText -Encoding ASCII
+    & (Join-Path $PythonRoot "python.exe") $diffScript $BaseDir $FullDir $OverlayDir
+    if ($LASTEXITCODE -ne 0) { Fail "$Label runtime diff failed" }
+    if (-not (Test-Path -LiteralPath $OverlayDir)) { Fail "$Label overlay not created" }
+}
+
+function Find-Iscc {
+    $command = Get-Command iscc.exe -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $candidates = @(
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+        "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles(x86)}\Inno Setup 5\ISCC.exe"
+    )
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
+function Invoke-OnlineBuild {
+    $runtimeBase = Join-Path $BuildDir "runtime-base"
+    $runtimeFull = Join-Path $BuildDir "runtime-full"
+    $runtimeGpuFull = Join-Path $BuildDir "runtime-gpu-full"
+    $overlayCpu = Join-Path $BuildDir "ocr-overlay-cpu"
+    $overlayGpu = Join-Path $BuildDir "ocr-overlay-gpu"
+    $onlinePayload = Join-Path $BuildDir "online-payload"
+    $baseReq = Join-Path $BuildDir "requirements-base.txt"
+    $fullReq = Join-Path $BuildDir "requirements-cpu.txt"
+    $gpuReq = Join-Path $BuildDir "requirements-gpu.txt"
+
+    Write-Step "Online build: cleaning"
+    Remove-PathWithRetry -Path $BuildDir
+    New-Item -ItemType Directory -Force -Path $BuildDir, $DistDir | Out-Null
+
+    # ---- source CPython (shared by base/full/GPU builds) ----
+    Write-Step "Installing CPython $PythonVersion (uv managed)"
+    $savedUvPythonDir = $env:UV_PYTHON_INSTALL_DIR
+    $savedVirtualEnv = $env:VIRTUAL_ENV
+    try {
+        $env:UV_PYTHON_INSTALL_DIR = $UvPythonDir
+        $env:VIRTUAL_ENV = $null
+        Invoke-Exe $Uv @("python", "install", $PythonVersion, "--no-registry", "--no-bin") "uv python install"
+        $foundPython = $null
+        $savedErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $foundPython = & $Uv python find $PythonVersion --no-project --managed-python --resolve-links 2>$null
+        }
+        catch {
+            Write-Info "uv python find raised: $($_.Exception.Message)"
+        }
+        finally {
+            $ErrorActionPreference = $savedErrorAction
+        }
+        $foundPython = ($foundPython | Where-Object { $_ -and $_.Trim() } | Select-Object -Last 1)
+        if ($foundPython) { $foundPython = $foundPython.Trim() }
+        if (-not $foundPython -or -not (Test-Path -LiteralPath $foundPython -PathType Leaf)) {
+            $candidate = Get-ChildItem -LiteralPath $UvPythonDir -Directory |
+                Where-Object {
+                    $_.Name -like "cpython-*-windows-*-none" -and
+                    -not ($_.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and
+                    (Test-Path -LiteralPath (Join-Path $_.FullName "python.exe"))
+                } |
+                Sort-Object Name -Descending | Select-Object -First 1
+            if (-not $candidate) { Fail "Managed Python interpreter not found under $UvPythonDir" }
+            $foundPython = Join-Path $candidate.FullName "python.exe"
+        }
+        $script:OnlinePythonRoot = Split-Path -Parent $foundPython
+        Assert-File (Join-Path $script:OnlinePythonRoot "python.exe") "CPython python.exe"
+        Write-Info "CPython root: $script:OnlinePythonRoot"
+    }
+    finally {
+        $env:UV_PYTHON_INSTALL_DIR = $savedUvPythonDir
+        $env:VIRTUAL_ENV = $savedVirtualEnv
+    }
+
+    # ---- base runtime (no OCR extras) ----
+    Write-Step "Exporting base requirements (no extras)"
+    Invoke-Exe $Uv @(
+        "export", "--frozen", "--no-dev", "--no-emit-project",
+        "--no-hashes", "--emit-index-url", "-o", $baseReq
+    ) "uv export (base)"
+    $baseText = Get-Content -LiteralPath $baseReq -Raw
+    if ($baseText -match '(?m)^(paddle|opencv)') {
+        Fail "Base requirements unexpectedly contain Paddle/OpenCV packages."
+    }
+    $baseFiltered = Get-Content -LiteralPath $baseReq | Where-Object { $_ -notmatch 'paddlepaddle\.org\.cn' }
+    Set-ContentWithRetry -Path $baseReq -Value $baseFiltered -Encoding ASCII
+    Write-Info "Base requirements verified: no Paddle / OpenCV"
+
+    Install-Runtime -PythonRoot $script:OnlinePythonRoot -RuntimeDir $runtimeBase `
+        -RequirementsFile $baseReq -Label "Base" | Out-Null
+    Set-ContentWithRetry -Path (Join-Path $runtimeBase "version.txt") -Value $Version -Encoding ASCII
+    Optimize-BaseRuntime -RuntimeDir $runtimeBase -Label "Base"
+
+    $relocateBase = Join-Path $BuildDir ".relocate-base"
+    try {
+        Copy-Tree $runtimeBase $relocateBase
+        $relocated = Join-Path $relocateBase "python\python.exe"
+        Assert-File $relocated "relocated base python.exe"
+        $probe = & $relocated -c "import sys; print(sys.prefix); import fastapi, sqlalchemy, uvicorn, menu2db; print('base-relocation-ok')"
+        if ($LASTEXITCODE -ne 0 -or -not ($probe -match "base-relocation-ok")) {
+            Fail "Relocated base runtime import failed."
+        }
+        Write-Info ($probe | Select-Object -Last 2 | Out-String).Trim()
+    }
+    finally {
+        if (Test-Path -LiteralPath $relocateBase) { Remove-PathWithRetry -Path $relocateBase }
+    }
+
+    # ---- full CPU OCR runtime ----
+    Write-Step "Exporting full CPU requirements (ocr extra)"
+    Invoke-Exe $Uv @(
+        "export", "--frozen", "--no-dev", "--no-emit-project",
+        "--extra", "ocr", "--no-hashes", "--emit-index-url", "-o", $fullReq
+    ) "uv export (full CPU)"
+    $fullText = Get-Content -LiteralPath $fullReq -Raw
+    if ($fullText -notmatch '(?m)^paddlepaddle==') { Fail "Full CPU requirements missing paddlepaddle." }
+    if ($fullText -match '(?m)^paddlepaddle-gpu==') { Fail "Full CPU requirements contain paddlepaddle-gpu." }
+    $fullFiltered = Get-Content -LiteralPath $fullReq | Where-Object { $_ -notmatch 'paddlepaddle\.org\.cn' }
+    Set-ContentWithRetry -Path $fullReq -Value $fullFiltered -Encoding ASCII
+
+    Install-Runtime -PythonRoot $script:OnlinePythonRoot -RuntimeDir $runtimeFull `
+        -RequirementsFile $fullReq -Label "Full CPU" | Out-Null
+    Set-ContentWithRetry -Path (Join-Path $runtimeFull "version.txt") -Value $Version -Encoding ASCII
+    Optimize-Runtime -RuntimeDir $runtimeFull -Label "Full CPU"
+
+    $relocateFull = Join-Path $BuildDir ".relocate-full"
+    try {
+        Copy-Tree $runtimeFull $relocateFull
+        $relocated = Join-Path $relocateFull "python\python.exe"
+        Assert-File $relocated "relocated full python.exe"
+        $probe = & $relocated -c "import sys; print(sys.prefix); import fastapi, paddleocr_mcp, mcp; print('full-relocation-ok')"
+        if ($LASTEXITCODE -ne 0 -or -not ($probe -match "full-relocation-ok")) {
+            Fail "Relocated full runtime import failed."
+        }
+        Write-Info ($probe | Select-Object -Last 2 | Out-String).Trim()
+    }
+    finally {
+        if (Test-Path -LiteralPath $relocateFull) { Remove-PathWithRetry -Path $relocateFull }
+    }
+
+    Compare-Runtime -PythonRoot $script:OnlinePythonRoot `
+        -BaseDir (Join-Path $runtimeBase "python\Lib\site-packages") `
+        -FullDir (Join-Path $runtimeFull "python\Lib\site-packages") `
+        -OverlayDir $overlayCpu -Label "CPU"
+
+    # ---- optional GPU OCR runtime ----
+    if (-not $SkipGpu) {
+        Write-Step "Building GPU OCR runtime (large download)"
+        Invoke-Exe $Uv @(
+            "export", "--frozen", "--no-dev", "--no-emit-project",
+            "--extra", "ocr-gpu", "--no-hashes", "--emit-index-url", "-o", $gpuReq
+        ) "uv export (GPU)"
+        $gpuText = Get-Content -LiteralPath $gpuReq -Raw
+        if ($gpuText -notmatch '(?m)^paddlepaddle-gpu==') { Fail "GPU requirements missing paddlepaddle-gpu." }
+        if ($gpuText -match '(?m)^paddlepaddle==') { Fail "GPU requirements contain CPU paddlepaddle." }
+        foreach ($pkg in @("nvidia-cudnn-cu12", "nvidia-cublas-cu12")) {
+            if ($gpuText -notmatch "(?m)^$([regex]::Escape($pkg))==") { Fail "GPU requirements missing $pkg." }
+        }
+        if ($gpuText -notmatch '(?m)^(paddlepaddle-gpu==[^\s;]+)') { Fail "Cannot read paddlepaddle-gpu pin." }
+        $paddleGpuPin = $Matches[1]
+        $gpuPypiReq = Join-Path $BuildDir "requirements-gpu-pypi.txt"
+        $gpuFiltered = Get-Content -LiteralPath $gpuReq | Where-Object {
+            $_ -notmatch 'paddlepaddle\.org\.cn' -and $_ -notmatch '^paddlepaddle-gpu=='
+        }
+        Set-ContentWithRetry -Path $gpuPypiReq -Value $gpuFiltered -Encoding ASCII
+        Install-Runtime -PythonRoot $script:OnlinePythonRoot -RuntimeDir $runtimeGpuFull `
+            -RequirementsFile $gpuPypiReq -Label "GPU" | Out-Null
+        Invoke-ExeRetry $Uv @(
+            "pip", "install", "--python", (Join-Path $runtimeGpuFull "python\python.exe"),
+            "--target", (Join-Path $runtimeGpuFull "python\Lib\site-packages"),
+            "--no-deps", "--index-url", "https://www.paddlepaddle.org.cn/packages/stable/cu126/",
+            $paddleGpuPin
+        ) "uv pip install (paddlepaddle-gpu)"
+        Set-ContentWithRetry -Path (Join-Path $runtimeGpuFull "version.txt") -Value $Version -Encoding ASCII
+        Optimize-Runtime -RuntimeDir $runtimeGpuFull -Label "GPU" -Cuda
+        Compare-Runtime -PythonRoot $script:OnlinePythonRoot `
+            -BaseDir (Join-Path $runtimeBase "python\Lib\site-packages") `
+            -FullDir (Join-Path $runtimeGpuFull "python\Lib\site-packages") `
+            -OverlayDir $overlayGpu -Label "GPU"
+    }
+
+    # ---- zips ----
+    Write-Step "Creating runtime zips"
+    $baseZip = Join-Path $DistDir "runtime-base-$Version.zip"
+    $ocrZip = Join-Path $DistDir "runtime-ocr-cpu-$Version.zip"
+    New-ZipFromDirectory -Source $runtimeBase -Destination $baseZip
+    New-ZipFromDirectory -Source $overlayCpu -Destination $ocrZip
+    $gpuZip = $null
+    if (-not $SkipGpu) {
+        $gpuZip = Join-Path $DistDir "runtime-ocr-gpu-$Version.zip"
+        New-ZipFromDirectory -Source $overlayGpu -Destination $gpuZip
+    }
+    Write-Info "base zip: $([math]::Round((Get-Item $baseZip).Length / 1MB, 1)) MB"
+    Write-Info "ocr cpu zip: $([math]::Round((Get-Item $ocrZip).Length / 1MB, 1)) MB"
+    if ($gpuZip) { Write-Info "ocr gpu zip: $([math]::Round((Get-Item $gpuZip).Length / 1MB, 1)) MB" }
+
+    # ---- manifest ----
+    Write-Step "Writing manifest.json"
+    $releaseBase = "https://github.com/$Repo/releases/download/v$Version"
+    $packages = [ordered]@{}
+    foreach ($entry in @(
+        @{ key = "base"; zip = $baseZip },
+        @{ key = "ocr_cpu"; zip = $ocrZip }
+    ) + $(if ($gpuZip) { @(@{ key = "ocr_gpu"; zip = $gpuZip }) } else { @() })) {
+        $zipFile = Get-Item -LiteralPath $entry.zip
+        $packages[$entry.key] = [ordered]@{
+            file = $zipFile.Name
+            url = "$releaseBase/$($zipFile.Name)"
+            sha256 = Get-Sha256 -Path $zipFile.FullName
+            size = [int64]$zipFile.Length
+        }
+    }
+    $manifest = [ordered]@{
+        version = $Version
+        release = "v$Version"
+        repo = $Repo
+        base = $packages["base"]
+        ocr_cpu = $packages["ocr_cpu"]
+        packages = $packages
+    }
+    if ($gpuZip) {
+        $manifest["ocr_gpu"] = $packages["ocr_gpu"]
+    }
+    $manifestJson = $manifest | ConvertTo-Json -Depth 6
+    $manifestPath = Join-Path $DistDir "manifest.json"
+    Set-ContentWithRetry -Path $manifestPath -Value $manifestJson -Encoding ASCII
+    Write-Info "manifest: $manifestPath"
+
+    # ---- lightweight launcher (includes tkinter for the download window) ----
+    Write-Step "Building lightweight launcher (PyInstaller, tkinter)"
+    Invoke-Exe $Uv @("venv", $LauncherVenv, "--python", (Join-Path $script:OnlinePythonRoot "python.exe")) "uv venv (launcher)"
+    $launcherPython = Join-Path $LauncherVenv "Scripts\python.exe"
+    Invoke-ExeRetry $Uv @(
+        "pip", "install", "--python", $launcherPython,
+        "pyinstaller", "pystray", "pillow"
+    ) "uv pip install (launcher build deps)"
+    $pyinstaller = Join-Path $LauncherVenv "Scripts\pyinstaller.exe"
+    New-Item -ItemType Directory -Force -Path $LauncherDist | Out-Null
+    Invoke-ExeRetry $pyinstaller @(
+        "--noconfirm", "--clean", "--noconsole", "--name", "Menu2DB",
+        "--distpath", $LauncherDist,
+        "--workpath", (Join-Path $BuildDir "pyinstaller-work"),
+        "--specpath", (Join-Path $BuildDir "pyinstaller-spec"),
+        "--hidden-import", "pystray._win32",
+        "--hidden-import", "tkinter",
+        "--hidden-import", "tkinter.ttk",
+        "--hidden-import", "tkinter.messagebox",
+        (Join-Path $Root "launcher\menu2db_launcher.py")
+    ) "PyInstaller" 2
+    Assert-File (Join-Path $LauncherDist "Menu2DB\Menu2DB.exe") "build Menu2DB.exe"
+
+    # ---- online payload ----
+    Write-Step "Assembling online payload"
+    New-Item -ItemType Directory -Force -Path $onlinePayload | Out-Null
+    Copy-Tree (Join-Path $LauncherDist "Menu2DB") $onlinePayload
+    Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $onlinePayload "manifest.json") -Force
+    $readme = Join-Path $Root "README.md"
+    if (Test-Path -LiteralPath $readme) {
+        Copy-Item -LiteralPath $readme -Destination (Join-Path $onlinePayload "README.txt") -Force
+    }
+    $versionText = @(
+        "Menu2DB $Version"
+        "Built: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+        "Online installer: runtime packages download on first start."
+        "Manifest: manifest.json"
+    ) -join "`r`n"
+    Set-ContentWithRetry -Path (Join-Path $onlinePayload "version.txt") -Value $versionText -Encoding UTF8
+    Assert-File (Join-Path $onlinePayload "Menu2DB.exe") "online payload Menu2DB.exe"
+    Assert-File (Join-Path $onlinePayload "manifest.json") "online payload manifest.json"
+
+    # ---- online installer ----
+    $onlineSetup = $null
+    if ($SkipInno) {
+        Write-Step "Skipping online installer (-SkipInno)"
+    } else {
+        Write-Step "Building online Inno installer"
+        $iscc = Find-Iscc
+        if (-not $iscc) {
+            Write-Error "ISCC.exe not found. Install Inno Setup 6 (winget install --id JRSoftware.InnoSetup -e) or re-run with -SkipInno." -ErrorAction Continue
+            exit 1
+        }
+        $onlineSetup = Join-Path $DistDir "Menu2DB-Setup-$Version-online.exe"
+        Remove-PathWithRetry -Path $onlineSetup
+        Invoke-Exe $iscc @(
+            "/DVersion=$Version",
+            "/DMySourceDir=$onlinePayload",
+            "/DMyOutputDir=$DistDir",
+            (Join-Path $Root "installer\Menu2DB-online.iss")
+        ) "Inno Setup compile (online)"
+        Assert-File $onlineSetup "online installer"
+        Write-Info "Created $onlineSetup ($([math]::Round((Get-Item $onlineSetup).Length / 1MB, 1)) MB)"
+    }
+
+    # ---- checksums ----
+    Write-Step "Writing SHA256SUMS.txt"
+    $artifacts = @($baseZip, $ocrZip)
+    if ($gpuZip) { $artifacts += $gpuZip }
+    if ($onlineSetup -and (Test-Path -LiteralPath $onlineSetup)) { $artifacts += $onlineSetup }
+    $artifacts += $manifestPath
+    $lines = foreach ($artifact in $artifacts) {
+        "$(Get-Sha256 -Path $artifact)  $(Split-Path -Leaf $artifact)"
+    }
+    Set-ContentWithRetry -Path (Join-Path $DistDir "SHA256SUMS.txt") -Value $lines -Encoding ASCII
+    $lines | ForEach-Object { Write-Info $_ }
+
+    Write-Host ""
+    Write-Host "Online build complete (version $Version)" -ForegroundColor Green
+    Write-Info "Base runtime : $baseZip"
+    Write-Info "OCR CPU      : $ocrZip"
+    if ($gpuZip) { Write-Info "OCR GPU      : $gpuZip" }
+    Write-Info "Manifest     : $manifestPath"
+    if ($onlineSetup) { Write-Info "Online setup : $onlineSetup" }
+}
+
 # ---------------------------------------------------------------------------
 # 0. Resolve parameters and paths
 # ---------------------------------------------------------------------------
@@ -383,9 +828,19 @@ $GpuRequirements = Join-Path $BuildDir "requirements-gpu.txt"
 
 Write-Host "Menu2DB Windows build" -ForegroundColor Green
 Write-Info "Version   : $Version"
+Write-Info "Mode      : $(if ($Offline) { 'offline (full bundle)' } else { 'online (lightweight + runtime zips)' })"
 Write-Info "Python    : $PythonVersion"
 Write-Info "GPU       : $(if ($SkipGpu) { 'skipped' } else { 'enabled' })"
 Write-Info "Installer : $(if ($SkipInno) { 'skipped' } else { 'auto-detect ISCC' })"
+Write-Info "Repo      : $Repo"
+
+if ($Online -and $Offline) {
+    Fail "Choose either -Online or -Offline."
+}
+if (-not $Offline) {
+    Invoke-OnlineBuild
+    exit 0
+}
 
 # ---------------------------------------------------------------------------
 # 1. Clean build directory

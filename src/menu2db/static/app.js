@@ -1286,7 +1286,48 @@
     deviceHints.append(deviceHint, deviceGpuHint);
     const deviceField = labelledField('运行设备', deviceSelect, deviceHints);
     deviceField.hidden = true;
-    optionCard.append(deviceField);
+
+    // 本地 OCR 运行时：安装包只带基础运行时，Paddle 等约 300MB 依赖由用户按需下载。
+    const runtimeSection = make('div', 'ocr-download ocr-runtime');
+    runtimeSection.hidden = true;
+    const runtimeHead = make('div', 'ocr-download-head');
+    const runtimeTitleWrap = make('div', 'ocr-model-download-title');
+    runtimeTitleWrap.append(make('strong', 'ocr-download-title', '本地 OCR 运行时'));
+    const runtimeMeta = make('span', 'ocr-download-meta', '约 300MB');
+    runtimeHead.append(runtimeTitleWrap, runtimeMeta);
+
+    const runtimeState = make('p', 'ocr-runtime-state');
+    runtimeState.hidden = true;
+    const runtimeActions = make('div', 'ocr-download-actions');
+    const runtimeButton = make('button', 'btn btn-secondary btn-sm', '下载运行时');
+    runtimeButton.type = 'button';
+    runtimeActions.append(runtimeButton);
+
+    const runtimeProgress = make('div', 'ocr-download-progress');
+    runtimeProgress.hidden = true;
+    const runtimeProgressHead = make('div', 'progress-head');
+    const runtimePct = make('span', 'ocr-download-pct', '0%');
+    const runtimeBytes = make('span', 'ocr-download-bytes', '');
+    runtimeProgressHead.append(runtimePct, runtimeBytes);
+    const runtimeTrack = make('div', 'progress-track');
+    const runtimeFill = make('div', 'progress-fill');
+    runtimeTrack.setAttribute('role', 'progressbar');
+    runtimeTrack.setAttribute('aria-label', '本地 OCR 运行时下载进度');
+    runtimeTrack.append(runtimeFill);
+    runtimeProgress.append(runtimeProgressHead, runtimeTrack);
+
+    const runtimeStatus = make('p', 'ocr-download-status');
+    runtimeStatus.hidden = true;
+    runtimeStatus.setAttribute('aria-live', 'polite');
+
+    runtimeSection.append(
+      runtimeHead,
+      runtimeState,
+      runtimeActions,
+      runtimeProgress,
+      runtimeStatus
+    );
+    optionCard.append(deviceField, runtimeSection);
 
     // 下载区跟随当前选中的本地引擎，一次只展示一个模型。
     const downloadSection = make('div', 'ocr-download ocr-model-download');
@@ -1418,6 +1459,21 @@
     let refreshedAfterDownload = false;
     let currentCacheHome = typeof data.cache_home === 'string' ? data.cache_home : '';
 
+    // 旧后端不返回 ocr_runtime 时视为已安装，整个运行时区块不显示。
+    const runtimeData = data.ocr_runtime != null && typeof data.ocr_runtime === 'object'
+      ? data.ocr_runtime : null;
+    let runtimeSupported = runtimeData != null;
+    let runtimeInstalled = runtimeData ? runtimeData.installed !== false : true;
+    let runtimeVersion = runtimeData && runtimeData.version != null
+      ? String(runtimeData.version) : '';
+    let runtimeDownload = runtimeData && runtimeData.download &&
+      typeof runtimeData.download === 'object'
+      ? runtimeData.download : null;
+    let runtimeTimer = null;
+    let runtimePolling = false;
+    let runtimeSubmitting = false;
+    let runtimeRefreshedAfterDownload = false;
+
     function noteDownloadedStorage(storage) {
       if (!storage || !Array.isArray(storage.models)) return;
       for (const model of storage.models) {
@@ -1480,10 +1536,15 @@
     }
 
     function syncDownloadControls() {
-      const running = Boolean(downloadState && downloadState.status === 'running');
-      const locked = running || downloadSubmitting;
-      cacheInput.disabled = locked;
-      downloadButton.disabled = locked;
+      const modelRunning = Boolean(downloadState && downloadState.status === 'running');
+      const runtimeRunning = Boolean(runtimeDownload && runtimeDownload.status === 'running');
+      const modelLocked = modelRunning || downloadSubmitting || runtimeRunning || runtimeSubmitting;
+      const needsRuntime = runtimeSupported && !runtimeInstalled;
+      cacheInput.disabled = modelLocked;
+      downloadButton.disabled = modelLocked || needsRuntime;
+      downloadButton.title = needsRuntime ? '请先下载本地 OCR 运行时' : '';
+      runtimeButton.disabled = runtimeSubmitting || runtimeRunning ||
+        modelRunning || downloadSubmitting;
     }
 
     function showDownloadStatus(text, tone) {
@@ -1499,6 +1560,196 @@
       window.clearInterval(downloadTimer);
       downloadTimer = null;
     }
+
+    /* ---- 本地 OCR 运行时按需下载 ---- */
+
+    function stopRuntimePolling() {
+      if (!runtimeTimer) return;
+      window.clearInterval(runtimeTimer);
+      runtimeTimer = null;
+    }
+
+    function runtimeVisible() {
+      return runtimeSupported && isLocal(selectedOption());
+    }
+
+    function runtimePercent() {
+      if (!runtimeDownload) return null;
+      const pct = Number(runtimeDownload.percent);
+      if (Number.isFinite(pct)) return Math.max(0, Math.min(100, pct));
+      const done = Number(runtimeDownload.downloaded_bytes);
+      const total = Number(runtimeDownload.total_bytes);
+      if (Number.isFinite(done) && Number.isFinite(total) && total > 0) {
+        return Math.max(0, Math.min(100, (done / total) * 100));
+      }
+      return null;
+    }
+
+    function runtimeVersionText() {
+      if (!runtimeVersion) return '';
+      return /^v/i.test(runtimeVersion) ? ` ${runtimeVersion}` : ` v${runtimeVersion}`;
+    }
+
+    function showRuntimeStatus(text, tone) {
+      runtimeStatus.className = 'ocr-download-status' + (tone ? ` is-${tone}` : '');
+      runtimeStatus.textContent = text || '';
+      runtimeStatus.hidden = !text;
+    }
+
+    function showRuntimeInstalled() {
+      runtimeMeta.textContent = '';
+      runtimeState.textContent = `运行时已安装${runtimeVersionText()}`;
+      runtimeState.className = 'ocr-runtime-state is-ok';
+      runtimeState.hidden = false;
+      runtimeButton.hidden = true;
+      runtimeProgress.hidden = true;
+      runtimeFill.style.width = '0';
+      runtimeTrack.classList.remove('is-indeterminate');
+      runtimeTrack.removeAttribute('aria-valuenow');
+      showRuntimeStatus('', '');
+    }
+
+    function applyRuntime(next) {
+      if (next && typeof next === 'object') {
+        runtimeSupported = true;
+        runtimeInstalled = next.installed !== false;
+        if (next.version != null) runtimeVersion = String(next.version);
+        if (next.download && typeof next.download === 'object') {
+          runtimeDownload = next.download;
+        } else if (next.installed !== false) {
+          runtimeDownload = null;
+        }
+      }
+      const status = runtimeDownload && runtimeDownload.status
+        ? String(runtimeDownload.status) : 'idle';
+      const running = status === 'running';
+      if (status === 'done') {
+        runtimeInstalled = true;
+        if (runtimeDownload && runtimeDownload.version) {
+          runtimeVersion = String(runtimeDownload.version);
+        }
+      }
+      if (running) {
+        if (!runtimeTimer) runtimeTimer = window.setInterval(pollRuntimeDownload, 1000);
+      } else {
+        stopRuntimePolling();
+      }
+      if (status === 'done' && !runtimeRefreshedAfterDownload) {
+        runtimeRefreshedAfterDownload = true;
+        refreshOcrSettings();
+      }
+
+      runtimeSection.hidden = !runtimeVisible();
+      runtimeButton.hidden = false;
+      runtimeButton.textContent = '下载运行时';
+      runtimeMeta.textContent = '约 300MB';
+      runtimeState.className = 'ocr-runtime-state';
+      runtimeState.hidden = true;
+      runtimeProgress.hidden = true;
+      runtimeFill.style.width = '0';
+      runtimeTrack.classList.remove('is-indeterminate');
+      runtimeTrack.removeAttribute('aria-valuenow');
+      showRuntimeStatus('', '');
+
+      if (!runtimeSection.hidden) {
+        if (running) {
+          const pct = runtimePercent();
+          const done = Number(runtimeDownload.downloaded_bytes);
+          const total = Number(runtimeDownload.total_bytes);
+          runtimeMeta.textContent = '正在下载';
+          runtimeProgress.hidden = false;
+          runtimePct.textContent = pct == null ? '下载中' : `${Math.round(pct)}%`;
+          runtimeFill.style.width = pct == null ? '' : `${pct}%`;
+          runtimeTrack.classList.toggle('is-indeterminate', pct == null);
+          runtimeTrack.setAttribute('aria-valuemin', '0');
+          runtimeTrack.setAttribute('aria-valuemax', '100');
+          if (pct != null) runtimeTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
+          else runtimeTrack.removeAttribute('aria-valuenow');
+          runtimeBytes.textContent = Number.isFinite(done) && done >= 0
+            ? (Number.isFinite(total) && total > 0
+              ? `已下载 ${formatMb(done)} MB / ${formatMb(total)} MB`
+              : `已下载 ${formatMb(done)} MB`)
+            : '';
+          runtimeButton.hidden = true;
+          showRuntimeStatus('下载期间可继续使用其他功能。', '');
+        } else if (status === 'error') {
+          runtimeButton.textContent = '重试下载';
+          showRuntimeStatus(
+            (runtimeDownload && runtimeDownload.message) || '下载失败，请稍后重试。',
+            'error'
+          );
+        } else if (runtimeInstalled) {
+          showRuntimeInstalled();
+        } else {
+          runtimeState.textContent = '本地 OCR 运行时未安装（约 300MB）';
+          runtimeState.className = 'ocr-runtime-state';
+          runtimeState.hidden = false;
+        }
+      }
+      syncDownloadControls();
+    }
+
+    async function pollRuntimeDownload() {
+      if (runtimePolling) return;
+      runtimePolling = true;
+      try {
+        const response = await api('/api/settings/ocr/runtime/download');
+        if (!runtimeSection.isConnected) {
+          stopRuntimePolling();
+          return;
+        }
+        applyRuntime(response && response.ocr_runtime);
+      } catch (err) {
+        stopRuntimePolling();
+        if (runtimeSection.isConnected) {
+          showRuntimeStatus((err && err.message) || '无法获取运行时下载状态。', 'error');
+        }
+      } finally {
+        runtimePolling = false;
+      }
+    }
+
+    async function startRuntimeDownload() {
+      if (!runtimeVisible() || runtimeSubmitting) return;
+      if (runtimeDownload && runtimeDownload.status === 'running') return;
+      if (downloadState && downloadState.status === 'running') {
+        showRuntimeStatus('模型正在下载，请等待完成后再下载运行时。', '');
+        return;
+      }
+      const target = deviceSelect.value === 'gpu' ? 'ocr_gpu' : 'ocr_cpu';
+      runtimeSubmitting = true;
+      runtimeRefreshedAfterDownload = false;
+      stopRuntimePolling();
+      runtimeDownload = null;
+      showRuntimeStatus('正在提交运行时下载任务…', '');
+      syncDownloadControls();
+      try {
+        const response = await api('/api/settings/ocr/runtime/download', {
+          method: 'POST',
+          body: { target },
+        });
+        if (!runtimeSection.isConnected) return;
+        const next = response && response.ocr_runtime ? response.ocr_runtime
+          : response && response.download ? response
+          : { status: 'running' };
+        applyRuntime(next);
+      } catch (err) {
+        if (!runtimeSection.isConnected) return;
+        if (err && err.code === 'runtime_download_running') {
+          // 后端已有下载任务：直接同步进度，不把它当作失败。
+          pollRuntimeDownload();
+          return;
+        }
+        showRuntimeStatus((err && err.message) || '运行时下载失败，请稍后重试。', 'error');
+        runtimeButton.hidden = false;
+        runtimeButton.textContent = '重试下载';
+      } finally {
+        runtimeSubmitting = false;
+        if (runtimeSection.isConnected) syncDownloadControls();
+      }
+    }
+
+    runtimeButton.addEventListener('click', startRuntimeDownload);
 
     function applyDownload(state) {
       downloadState = state && typeof state === 'object' ? state : null;
@@ -1522,6 +1773,7 @@
       const downloadable = isDownloadableModel(option);
       downloadSection.hidden = !downloadable;
       deviceField.hidden = !downloadable;
+      runtimeSection.hidden = !downloadable || !runtimeSupported;
       if (!downloadable) {
         downloadTitle.textContent = '';
         downloadMeta.textContent = '';
@@ -1572,6 +1824,14 @@
           showDownloadStatus(downloadState.message || '下载失败，请稍后重试。', 'error');
         } else {
           showDownloadStatus('', '');
+        }
+      }
+      // 运行时未安装时提示先装运行时；运行时下载中则提示等待，避免两个下载互相打断。
+      if (!running) {
+        if (runtimeDownload && runtimeDownload.status === 'running') {
+          showDownloadStatus('本地 OCR 运行时正在下载，请稍候…', '');
+        } else if (runtimeSupported && !runtimeInstalled) {
+          showDownloadStatus('请先下载本地 OCR 运行时。', '');
         }
       }
       syncDownloadControls();
@@ -1637,6 +1897,9 @@
           currentCacheHome = settings.cache_home;
           if (!cacheInput.dataset.dirty) cacheInput.value = currentCacheHome;
         }
+        if (settings.ocr_runtime && typeof settings.ocr_runtime === 'object') {
+          applyRuntime(settings.ocr_runtime);
+        }
         applyDownload(settings.download || downloadState);
       } catch (err) {
         // 保留当前下载提示；选项状态待下次打开弹窗时刷新。
@@ -1647,6 +1910,14 @@
       const option = selectedOption();
       if (!isDownloadableModel(option)) return;
       if (downloadSubmitting || (downloadState && downloadState.status === 'running')) return;
+      if (runtimeDownload && runtimeDownload.status === 'running') {
+        showDownloadStatus('本地 OCR 运行时正在下载，请等待完成后再下载模型。', '');
+        return;
+      }
+      if (runtimeSupported && !runtimeInstalled) {
+        showDownloadStatus('请先下载本地 OCR 运行时。', '');
+        return;
+      }
       const modelName = modelDownloadName(option);
       const cacheHome = cacheInput.value.trim();
       if (!cacheHome) {
@@ -1826,6 +2097,7 @@
     providerSelect.addEventListener('change', () => {
       updateProviderUI();
       applyDownload(downloadState);
+      applyRuntime();
     });
 
     deviceSelect.addEventListener('change', () => setResult(null, ''));
@@ -1908,9 +2180,19 @@
     }
 
     updateProviderUI();
+    applyRuntime(runtimeData);
     applyDownload(data.download);
 
-    return { root, providerSelect, save, syncActions, destroy: stopDownloadPolling };
+    return {
+      root,
+      providerSelect,
+      save,
+      syncActions,
+      destroy: () => {
+        stopDownloadPolling();
+        stopRuntimePolling();
+      },
+    };
   }
 
   /* =========================================================
