@@ -111,6 +111,13 @@ Name: "{autodesktop}\Menu2DB"; Filename: "{app}\Menu2DB.exe"; WorkingDir: "{app}
 [Run]
 Filename: "{app}\Menu2DB.exe"; Description: "启动 Menu2DB"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+; 运行时会在解释器目录内生成 __pycache__ 等不在安装清单中的文件，显式清理整个目录。
+Type: filesandordirs; Name: "{app}\runtime-cpu"
+Type: filesandordirs; Name: "{app}\runtime-gpu"
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\app"
+
 [Code]
 // 卸载完成后询问是否保留用户数据（默认保留）。
 // 数据目录独立于安装目录：{localappdata}\Menu2DB（.env / data / logs / 模型设置等）。
