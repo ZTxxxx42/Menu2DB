@@ -38,6 +38,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+# Prevent build-time Python probes from recreating __pycache__ inside the runtime
+# after the optimization cleanup.
+$env:PYTHONDONTWRITEBYTECODE = "1"
 
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $Root
@@ -154,6 +157,22 @@ function Move-PathWithRetry {
     }
 }
 
+function Set-ContentWithRetry {
+    param([string]$Path, $Value, [string]$Encoding = "ASCII", [int]$Attempts = 10)
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        try {
+            Set-Content -LiteralPath $Path -Value $Value -Encoding $Encoding -ErrorAction Stop
+            return
+        }
+        catch {
+            if ($attempt -eq $Attempts) {
+                Fail "Cannot write $Path (file in use): $($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
 function Get-Sha256 {
     param([string]$Path)
     # Do not rely on Get-FileHash: some machines have a broken PSModulePath where
@@ -232,6 +251,104 @@ function Install-Runtime {
 
     Write-Info "$Label runtime ready: $runtimePythonDir"
     return $runtimePythonDir
+}
+
+function Optimize-Runtime {
+    param(
+        [string]$RuntimeDir,
+        [string]$Label,
+        [switch]$Cuda
+    )
+    $pythonDir = Join-Path $RuntimeDir "python"
+    $pythonExe = Join-Path $pythonDir "python.exe"
+    $sitePackages = Join-Path $pythonDir "Lib\site-packages"
+    Assert-File $pythonExe "$Label python.exe"
+
+    Write-Step "Optimizing $Label runtime (OpenCV headless + safe cleanup)"
+    # 1) Replace GUI OpenCV with the headless build at the PaddleX-declared version.
+    # PaddleX checks the `opencv-contrib-python` distribution metadata at runtime,
+    # so keep a copy of its dist-info and restore it after installing headless.
+    $opencvMetaBackup = Join-Path $RuntimeDir ".opencv-meta"
+    Remove-PathWithRetry -Path $opencvMetaBackup
+    $opencvMeta = @(Get-ChildItem -LiteralPath $sitePackages -Directory -Filter "opencv*4.10.0.84.dist-info" -ErrorAction SilentlyContinue)
+    if ($opencvMeta.Count -gt 0) {
+        New-Item -ItemType Directory -Force -Path $opencvMetaBackup | Out-Null
+        foreach ($meta in $opencvMeta) {
+            Copy-Tree $meta.FullName (Join-Path $opencvMetaBackup $meta.Name)
+        }
+    }
+    Remove-PathWithRetry -Path (Join-Path $sitePackages "cv2") -Attempts 6
+    Get-ChildItem -LiteralPath $sitePackages -Directory -Filter "opencv*4.10.0.84.dist-info" -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-PathWithRetry -Path $_.FullName -Attempts 6 }
+    Invoke-ExeRetry $script:Uv @(
+        "pip", "install",
+        "--python", $pythonExe,
+        "--target", $sitePackages,
+        "--no-deps",
+        "opencv-contrib-python-headless==4.10.0.84"
+    ) "uv pip install (opencv-contrib-python-headless)"
+    if (Test-Path -LiteralPath $opencvMetaBackup) {
+        Get-ChildItem -LiteralPath $opencvMetaBackup -Directory |
+            ForEach-Object { Copy-Tree $_.FullName (Join-Path $sitePackages $_.Name) }
+        Remove-PathWithRetry -Path $opencvMetaBackup
+    }
+    $cvVersion = (& $pythonExe -c "import cv2; print(cv2.__version__)" | Select-Object -Last 1)
+    $cvMeta = (& $pythonExe -c "from importlib.metadata import version; print(version('opencv-contrib-python-headless')); print(version('opencv-contrib-python'))" | Select-Object -Last 2)
+    # OpenCV wheels use a 4-part package version (4.10.0.84) while cv2.__version__
+    # reports the 3-part library version (4.10.0). Assert both consistently.
+    $cvMetaText = ($cvMeta -join "`n")
+    if ($LASTEXITCODE -ne 0 -or -not $cvVersion -or
+        $cvMetaText -notmatch "4\.10\.0\.84" -or
+        $cvVersion.Trim() -notin @("4.10.0", "4.10.0.84")) {
+        Fail "$Label OpenCV headless version check failed: cv2=$cvVersion package=$cvMetaText"
+    }
+    Write-Info "$Label OpenCV headless: package=4.10.0.84 cv2=$($cvVersion.Trim()) (metadata shim for PaddleX)"
+
+    # 2) Safe cleanup (headers, pip, caches, unused stdlib, tcl/tk).
+    Remove-PathWithRetry -Path (Join-Path $sitePackages "paddle\include") -Attempts 6
+    Remove-PathWithRetry -Path (Join-Path $sitePackages "pip") -Attempts 6
+    Get-ChildItem -LiteralPath $sitePackages -Directory -Filter "pip-*.dist-info" -ErrorAction SilentlyContinue |
+        ForEach-Object { Remove-PathWithRetry -Path $_.FullName -Attempts 6 }
+
+    $cacheDirs = @()
+    foreach ($root in @($sitePackages, (Join-Path $pythonDir "Lib"))) {
+        if (Test-Path -LiteralPath $root) {
+            $cacheDirs += @(Get-ChildItem -LiteralPath $root -Directory -Recurse -Filter "__pycache__" -ErrorAction SilentlyContinue)
+        }
+    }
+    $cacheDirs = @($cacheDirs | Sort-Object FullName -Unique | Sort-Object { $_.FullName.Length } -Descending)
+    foreach ($dir in $cacheDirs) {
+        Remove-PathWithRetry -Path $dir.FullName -Attempts 3
+    }
+    Write-Info "$Label removed $($cacheDirs.Count) __pycache__ directories"
+
+    foreach ($name in @("idlelib", "turtledemo", "ensurepip", "venv", "tkinter")) {
+        Remove-PathWithRetry -Path (Join-Path $pythonDir "Lib\$name") -Attempts 4
+    }
+    Remove-PathWithRetry -Path (Join-Path $pythonDir "tcl") -Attempts 4
+    foreach ($dll in @("_tkinter.pyd", "tcl86t.dll", "tk86t.dll")) {
+        Remove-PathWithRetry -Path (Join-Path $pythonDir "DLLs\$dll") -Attempts 3
+    }
+    $scriptsDir = Join-Path $pythonDir "Scripts"
+    if (Test-Path -LiteralPath $scriptsDir) {
+        Get-ChildItem -LiteralPath $scriptsDir -Filter "pip*.exe" -File -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-PathWithRetry -Path $_.FullName -Attempts 3 }
+    }
+
+    # 3) Post-cleanup import and device assertions.
+    $probe = & $pythonExe -c "import cv2, paddle, paddleocr_mcp, mcp, fastapi, modelscope; print('cv2=' + cv2.__version__); print('cuda=' + str(paddle.device.is_compiled_with_cuda()))"
+    if ($LASTEXITCODE -ne 0) {
+        Fail "$Label runtime import check failed after cleanup (cv2/paddle/paddleocr_mcp/mcp/fastapi/modelscope)."
+    }
+    $probeText = ($probe -join "`n")
+    if ($probeText -notmatch "(?m)^cv2=4\.10\.0(\.84)?\r?$") {
+        Fail "$Label runtime cv2 version after cleanup is not 4.10.0(.84): $probeText"
+    }
+    $expectedCuda = if ($Cuda) { "True" } else { "False" }
+    if ($probeText -notmatch "(?m)^cuda=$expectedCuda\r?$") {
+        Fail "$Label runtime is_compiled_with_cuda expected ${expectedCuda}: $probeText"
+    }
+    Write-Info "$Label runtime optimization OK (imports + cuda=$expectedCuda)"
 }
 
 # ---------------------------------------------------------------------------
@@ -354,7 +471,7 @@ if ($cpuText -match '(?m)^paddlepaddle-gpu==') {
 # CPU wheels all come from PyPI, so drop that line for the CPU install.
 $cpuFiltered = Get-Content -LiteralPath $CpuRequirements |
     Where-Object { $_ -notmatch 'paddlepaddle\.org\.cn' }
-Set-Content -LiteralPath $CpuRequirements -Value $cpuFiltered -Encoding ASCII
+Set-ContentWithRetry -Path $CpuRequirements -Value $cpuFiltered -Encoding ASCII
 Write-Info "CPU requirements verified: paddlepaddle present, paddlepaddle-gpu absent"
 Write-Info "Paddle CUDA index removed from CPU requirements (CPU wheels are on PyPI)"
 
@@ -362,13 +479,16 @@ $CpuPythonDir = Install-Runtime -PythonRoot $PythonRoot -RuntimeDir $RuntimeCpuD
     -RequirementsFile $CpuRequirements -Label "CPU"
 $CpuPython = Join-Path $CpuPythonDir "python.exe"
 # Marker used by the launcher to detect a runtime left over from an older app version.
-Set-Content -LiteralPath (Join-Path $RuntimeCpuDir "version.txt") -Value $Version -Encoding ASCII
+Set-ContentWithRetry -Path (Join-Path $RuntimeCpuDir "version.txt") -Value $Version -Encoding ASCII
+Optimize-Runtime -RuntimeDir $RuntimeCpuDir -Label "CPU"
 
-# Relocation test: move the runtime elsewhere and import heavy dependencies.
+# Relocation test: copy the runtime elsewhere and import heavy dependencies.
+# A copy (not a move) keeps the original runtime untouched; a move-back raced with
+# antivirus locks and could nest the directory inside runtime-cpu.
 Write-Step "Relocation test (CPU runtime)"
 $RelocateDir = Join-Path $BuildDir ".relocate-cpu"
 try {
-    Move-PathWithRetry -Source $RuntimeCpuDir -Destination $RelocateDir
+    Copy-Tree $RuntimeCpuDir $RelocateDir
     $relocatedPython = Join-Path $RelocateDir "python\python.exe"
     Assert-File $relocatedPython "relocated python.exe"
     $probe = & $relocatedPython -c "import sys; print(sys.prefix); import fastapi, paddleocr_mcp, mcp; print('relocation-ok')"
@@ -379,10 +499,7 @@ try {
 }
 finally {
     if (Test-Path -LiteralPath $RelocateDir) {
-        if (Test-Path -LiteralPath $RuntimeCpuDir) {
-            Remove-PathWithRetry -Path $RuntimeCpuDir
-        }
-        Move-PathWithRetry -Source $RelocateDir -Destination $RuntimeCpuDir
+        Remove-PathWithRetry -Path $RelocateDir
     }
 }
 
@@ -431,7 +548,7 @@ if (-not $SkipGpu) {
             $_ -notmatch 'paddlepaddle\.org\.cn' -and
             $_ -notmatch '^paddlepaddle-gpu=='
         }
-    Set-Content -LiteralPath $gpuPypiRequirements -Value $gpuFiltered -Encoding ASCII
+    Set-ContentWithRetry -Path $gpuPypiRequirements -Value $gpuFiltered -Encoding ASCII
     Write-Info "Installing GPU dependencies from PyPI (paddlepaddle-gpu handled separately)"
 
     $GpuPythonDir = Install-Runtime -PythonRoot $PythonRoot -RuntimeDir $RuntimeGpuDir `
@@ -447,7 +564,8 @@ if (-not $SkipGpu) {
         "--index-url", "https://www.paddlepaddle.org.cn/packages/stable/cu126/",
         $paddleGpuPin
     ) "uv pip install (paddlepaddle-gpu)"
-    Set-Content -LiteralPath (Join-Path $RuntimeGpuDir "version.txt") -Value $Version -Encoding ASCII
+    Set-ContentWithRetry -Path (Join-Path $RuntimeGpuDir "version.txt") -Value $Version -Encoding ASCII
+    Optimize-Runtime -RuntimeDir $RuntimeGpuDir -Label "GPU" -Cuda
     Write-Info "GPU runtime ready: $GpuPythonDir"
 } else {
     Write-Step "Skipping GPU runtime (-SkipGpu)"
@@ -458,7 +576,9 @@ if (-not $SkipGpu) {
 # ---------------------------------------------------------------------------
 
 Write-Step "Building launcher (PyInstaller)"
-Invoke-Exe $Uv @("venv", $LauncherVenv, "--python", $CpuPython) "uv venv (launcher)"
+# Use the untouched uv-managed CPython for the build venv; the optimized runtime
+# intentionally has venv/ensurepip/pip removed and is not a good venv base.
+Invoke-Exe $Uv @("venv", $LauncherVenv, "--python", (Join-Path $PythonRoot "python.exe")) "uv venv (launcher)"
 $launcherPython = Join-Path $LauncherVenv "Scripts\python.exe"
 Invoke-ExeRetry $Uv @(
     "pip", "install", "--python", $launcherPython,
@@ -513,7 +633,7 @@ $versionText = @(
     "Runtime: runtime-cpu$(if (-not $SkipGpu) { ', runtime-gpu' })"
     "Layout: Menu2DB.exe + _internal + runtime-*/python"
 ) -join "`r`n"
-Set-Content -LiteralPath (Join-Path $PayloadDir "version.txt") -Value $versionText -Encoding UTF8
+Set-ContentWithRetry -Path (Join-Path $PayloadDir "version.txt") -Value $versionText -Encoding UTF8
 
 Assert-File (Join-Path $PayloadDir "Menu2DB.exe") "payload Menu2DB.exe"
 Assert-File (Join-Path $PayloadDir "runtime-cpu\python\python.exe") "payload CPU python"
@@ -618,7 +738,7 @@ $lines = foreach ($artifact in $artifacts) {
     $hash = Get-Sha256 -Path $artifact
     "$hash  $(Split-Path -Leaf $artifact)"
 }
-Set-Content -LiteralPath (Join-Path $DistDir "SHA256SUMS.txt") -Value $lines -Encoding ASCII
+Set-ContentWithRetry -Path (Join-Path $DistDir "SHA256SUMS.txt") -Value $lines -Encoding ASCII
 $lines | ForEach-Object { Write-Info $_ }
 
 Write-Host ""

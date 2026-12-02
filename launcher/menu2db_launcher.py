@@ -641,6 +641,8 @@ def _start_server(
     env["MENU2DB_INSTALL_DIR"] = str(INSTALL_DIR)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    # 运行时已清理 __pycache__，禁止运行期再生成缓存以保持安装体积。
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PATH"] = os.pathsep.join(
         [str(python.parent), str(python.parent / "Lib" / "site-packages"), env.get("PATH", "")]
     )

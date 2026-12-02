@@ -76,7 +76,22 @@ Windows 上 venv 的 `python.exe` 是 trampoline，`pyvenv.cfg` 与 `Scripts/*.e
 4. `uv pip install --target runtime-cpu/python/Lib/site-packages -r ...` 直接安装依赖；
 5. 单独安装项目包（`--no-deps .`），确保 `site-packages/menu2db/templates|static` 存在；
 6. 在 `runtime-cpu\version.txt` / `runtime-gpu\version.txt` 写入版本号；
-   启动器用它与 `{app}\version.txt` 比对，版本不一致时回退 CPU 并提示。
+   启动器用它与 `{app}\version.txt` 比对，版本不一致时回退 CPU 并提示；
+7. **体积优化**（CPU/GPU 均执行）：
+   - 删除 GUI 版 `cv2` 与 `opencv_contrib_python-4.10.0.84.dist-info`，
+     安装 `opencv-contrib-python-headless==4.10.0.84`（`--no-deps`）。
+     注意 PyPI 包版本是 4.10.0.84，而 `cv2.__version__` 报 `4.10.0`，脚本同时校验两者；
+     PaddleX 运行期通过 `importlib.metadata` 检查 `opencv-contrib-python` 分布，
+     因此脚本会在替换前备份其 dist-info、安装 headless 后恢复（仅元数据，模块仍是 headless），
+     否则 OCR 会报 “A dependency error occurred during pipeline creation”；
+   - 删除 `paddle\include`、`pip`/`pip-*.dist-info`、所有 `__pycache__`；
+   - 删除 stdlib `idlelib`、`turtledemo`、`ensurepip`、`venv`、`tkinter`、
+     `python\tcl`、`DLLs\_tkinter.pyd`/`tcl86t.dll`/`tk86t.dll`（存在才删）；
+   - 清理后断言 `import cv2, paddle, paddleocr_mcp, mcp, fastapi, modelscope` 成功，
+     且 CPU 的 `paddle.device.is_compiled_with_cuda()` 为 False；
+   - 启动器子进程设置 `PYTHONDONTWRITEBYTECODE=1`，避免运行期重新生成 `__pycache__`。
+   - 搬移测试改为**复制** runtime 到 `build/.relocate-cpu` 后导入，避免移动目录与
+     杀软文件锁竞争；PyInstaller 的构建 venv 使用未裁剪的源 CPython。
 
 验证点（脚本自动执行）：
 
