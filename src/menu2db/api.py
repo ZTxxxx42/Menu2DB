@@ -368,12 +368,14 @@ def update_ocr_settings(payload: OcrSettingsUpdate, settings: AppSettings) -> di
                 clean_cache = str(ocr_download.validate_cache_home(payload.cache_home, settings))
             except ValueError as exc:
                 raise ApiError(400, "invalid_cache_home", str(exc)) from exc
+        provider = payload.provider or ocr_settings.get_effective_ocr(settings).provider
         try:
             ocr_settings.save_ocr_settings(
-                provider=payload.provider,
+                provider=provider,
                 base_url=payload.base_url,
                 model=payload.model,
                 api_key=payload.api_key,
+                device=payload.device,
                 settings=settings,
             )
         except ValueError as exc:
@@ -382,7 +384,15 @@ def update_ocr_settings(payload: OcrSettingsUpdate, settings: AppSettings) -> di
             ocr_settings.save_cache_home(clean_cache, settings=settings)
         # 保存后立即释放常驻 provider，下次识别按新配置惰性创建，无需重启。
         pipeline.reset_ocr_provider()
-    return ocr_settings.public_ocr_settings(settings)
+    result = ocr_settings.public_ocr_settings(settings)
+    runtime = (settings.menu2db_runtime or "").strip().lower()
+    restart_required = result.get("device") == "gpu" and runtime != "gpu"
+    result["restart_required"] = restart_required
+    if restart_required:
+        result["restart_message"] = (
+            "已保存。切换到 GPU 需要重启 Menu2DB（启动器会加载 GPU 运行时）。"
+        )
+    return result
 
 
 @router.post("/api/settings/ocr/test")

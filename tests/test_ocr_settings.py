@@ -805,3 +805,80 @@ def test_open_model_folder_unknown_id(client, opened_paths):
     assert response.status_code == 400, response.text
     assert response.json()["error"]["code"] == "model_not_found"
     assert opened_paths == []
+
+
+# ---------------------------------------------------------------------------
+# OCR 运行设备（auto / cpu / gpu）
+# ---------------------------------------------------------------------------
+
+
+def _device_available(devices, name):
+    if isinstance(devices, dict):
+        entry = devices.get(name)
+        if isinstance(entry, dict):
+            return bool(entry.get("available"))
+        if entry is not None:
+            return bool(entry)
+        raise AssertionError(f"devices 中没有 {name!r}：{devices}")
+    for item in devices:
+        if name in {item.get("id"), item.get("name")}:
+            return bool(item.get("available"))
+    raise AssertionError(f"devices 中没有 {name!r}：{devices}")
+
+
+def test_save_ocr_settings_persists_device(tmp_path):
+    settings = _settings(tmp_path)
+    ocr_settings.save_ocr_settings(
+        provider="custom_openai",
+        base_url="http://127.0.0.1:8765/v1",
+        model="my-ocr",
+        api_key="sk-local",
+        settings=settings,
+    )
+    ocr_settings.save_ocr_settings(
+        provider="custom_openai",
+        base_url="http://127.0.0.1:8765/v1",
+        model="my-ocr",
+        device="gpu",
+        settings=settings,
+    )
+    assert ocr_settings.get_effective_ocr(settings).device == "gpu"
+    record = json.loads((tmp_path / "ocr_settings.json").read_text(encoding="utf-8"))
+    assert record["device"] == "gpu"
+    # 其他字段保留。
+    assert record["provider"] == "custom_openai"
+    assert record["model"] == "my-ocr"
+    assert record["api_key"] == "sk-local"
+
+
+def test_public_ocr_settings_runtime_and_devices(client, app_settings):
+    data = client.get("/api/settings/ocr").json()
+    assert data["runtime"] == "unknown"
+    assert _device_available(data["devices"], "gpu") is False
+
+    gpu_settings = app_settings.model_copy(update={"menu2db_runtime": "gpu"})
+    client.app.state.settings = gpu_settings
+    try:
+        data = client.get("/api/settings/ocr").json()
+    finally:
+        client.app.state.settings = app_settings
+    assert data["runtime"] == "gpu"
+    assert _device_available(data["devices"], "gpu") is True
+
+
+def test_put_ocr_device_reports_restart_required(client):
+    response = client.put("/api/settings/ocr", json={"device": "gpu"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["restart_required"] is True
+    assert body["restart_message"]
+
+    response = client.put("/api/settings/ocr", json={"device": "cpu"})
+    assert response.status_code == 200, response.text
+    assert response.json().get("restart_required") is False
+
+
+@pytest.mark.parametrize("device", ["tpu", "GPU"])
+def test_put_ocr_device_rejects_invalid(client, device):
+    response = client.put("/api/settings/ocr", json={"device": device})
+    assert response.status_code in (400, 422), response.text

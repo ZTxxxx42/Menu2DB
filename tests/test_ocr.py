@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from menu2db import ocr
+from menu2db import ocr, ocr_settings
 from menu2db.config import Settings
 from menu2db.ocr import (
     FakeOcrProvider,
@@ -276,3 +278,46 @@ def test_real_mcp_client_failure_has_chinese_error(tmp_path):
         assert "OCR" in exc_info.value.message
     finally:
         client.close()
+
+
+def _settings_with_device(tmp_path, device):
+    settings = Settings(
+        data_dir=tmp_path,
+        ocr_mode="mcp",
+        ocr_python=sys.executable,
+        ocr_cache_home=str(tmp_path / "models"),
+    )
+    ocr_settings.save_ocr_settings(provider="paddle_ppocr", device=device, settings=settings)
+    return settings
+
+
+def _capture_serve_env(monkeypatch, settings):
+    captured = {}
+
+    class _StopStdio:
+        def __init__(self, params):
+            captured["params"] = params
+
+        async def __aenter__(self):
+            raise RuntimeError("stop-after-params")
+
+        async def __aexit__(self, *exc_info):
+            return False
+
+    monkeypatch.setattr(
+        "mcp.client.stdio.stdio_client", lambda params: _StopStdio(params)
+    )
+    client = PaddleOcrMcpClient(settings)
+    try:
+        asyncio.run(client._serve())
+    finally:
+        client.close()
+    return captured["params"].env
+
+
+@pytest.mark.parametrize("device,expected", [("cpu", "cpu"), ("gpu", "gpu"), ("auto", None)])
+def test_mcp_serve_sets_device_env(device, expected, tmp_path, monkeypatch):
+    settings = _settings_with_device(tmp_path, device)
+    env = _capture_serve_env(monkeypatch, settings)
+    assert env.get("PADDLEOCR_MCP_DEVICE") == expected
+    assert env.get("PADDLE_PDX_CACHE_HOME")

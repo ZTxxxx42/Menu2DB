@@ -34,7 +34,10 @@ from .config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# 安装包由启动器通过 MENU2DB_INSTALL_DIR 指定根目录；源码运行为项目根。
+PROJECT_ROOT = Path(
+    os.environ.get("MENU2DB_INSTALL_DIR") or Path(__file__).resolve().parents[2]
+).expanduser()
 OCR_ARGS = ("-m", "paddleocr_mcp")
 OCR_EXTRA_ARGS = ("--ppocr_source", "local")
 OCR_MODEL_OPTIONS = (
@@ -807,7 +810,7 @@ class PaddleOcrMcpClient:
             if ready is not None:
                 ready.set()
             return
-        from .ocr_settings import get_cache_home
+        from .ocr_settings import get_cache_home, get_effective_ocr
 
         cache_home = get_cache_home(self.settings)
         try:
@@ -819,12 +822,17 @@ class PaddleOcrMcpClient:
         if nvidia_dirs:
             env["PATH"] = os.pathsep.join([*nvidia_dirs, env.get("PATH", "")])
         env["PADDLE_PDX_CACHE_HOME"] = str(cache_home)
+        device = get_effective_ocr(self.settings).device
+        if device in ("cpu", "gpu"):
+            env["PADDLEOCR_MCP_DEVICE"] = device
         if self.settings.ocr_disable_mkldnn:
             env["PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT"] = "0"
+        # cwd 用纯 ASCII 缓存目录，避免安装路径含中文用户名导致 Paddle 子进程失败。
+        workdir = cache_home if cache_home.is_dir() else PROJECT_ROOT
         params = StdioServerParameters(
             command=python,
             args=[*OCR_ARGS, "--model", self.settings.ocr_model, *OCR_EXTRA_ARGS],
-            cwd=str(PROJECT_ROOT),
+            cwd=str(workdir),
             env=env,
         )
         try:

@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_FILENAME = "ocr_settings.json"
 DEFAULT_OCR_PROVIDER = "paddle_ppocr"
+DEFAULT_OCR_DEVICE = "auto"
+OCR_DEVICES = ("auto", "cpu", "gpu")
 PADDLE_VL_MODEL = "PaddleOCR-VL-1.6"
 OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 PROBE_TIMEOUT = 1.0
@@ -99,6 +101,7 @@ class EffectiveOcr:
     requires_key: bool
     updated_at: str | None = None
     source: str = "env"  # env | file
+    device: str = DEFAULT_OCR_DEVICE
 
     @property
     def configured(self) -> bool:
@@ -138,6 +141,19 @@ def _clean_url(value: object) -> str:
     return _clean_text(value).rstrip("/")
 
 
+def normalize_ocr_device(value: object) -> str:
+    """合法设备返回原值，否则返回空字符串。"""
+    device = _clean_text(value).lower()
+    return device if device in OCR_DEVICES else ""
+
+
+def _effective_device(data: dict[str, Any] | None, settings: Settings) -> str:
+    device = normalize_ocr_device((data or {}).get("device"))
+    if device:
+        return device
+    return normalize_ocr_device(settings.ocr_device) or DEFAULT_OCR_DEVICE
+
+
 def _read_settings_file(settings: Settings) -> dict[str, Any] | None:
     path = settings_path(settings)
     try:
@@ -172,7 +188,9 @@ def _env_defaults(provider: str, settings: Settings) -> tuple[str, str]:
     return base_url, model
 
 
-def _paddle_effective(provider: str, *, source: str, updated_at: str | None) -> EffectiveOcr:
+def _paddle_effective(
+    provider: str, *, source: str, updated_at: str | None, device: str
+) -> EffectiveOcr:
     option = OCR_PROVIDER_OPTIONS[provider]
     model = DEFAULT_OCR_MODEL if provider == "paddle_ppocr" else option.default_model
     return EffectiveOcr(
@@ -184,6 +202,7 @@ def _paddle_effective(provider: str, *, source: str, updated_at: str | None) -> 
         requires_key=False,
         updated_at=updated_at,
         source=source,
+        device=device,
     )
 
 
@@ -195,6 +214,7 @@ def _openai_effective(
     existing_provider: str | None,
     source: str,
     updated_at: str | None,
+    device: str,
 ) -> EffectiveOcr:
     option = OCR_PROVIDER_OPTIONS[provider]
     base_url, model = _env_defaults(provider, settings)
@@ -213,6 +233,7 @@ def _openai_effective(
         requires_key=option.requires_key,
         updated_at=updated_at,
         source=source,
+        device=device,
     )
 
 
@@ -238,7 +259,8 @@ def get_effective_ocr(settings: Settings | None = None) -> EffectiveOcr:
     provider = normalize_ocr_provider(data.get("provider"))
     if provider is None:
         logger.warning("%s 的 provider 无效，回退 .env OCR 配置", SETTINGS_FILENAME)
-        return _effective_for(env_provider, settings, None, source="env", updated_at=None)
+        # provider 回退 .env，但设置文件里的 device 仍可生效。
+        return _effective_for(env_provider, settings, data, source="env", updated_at=None)
     updated_at = _clean_text(data.get("updated_at")) or None
     return _effective_for(provider, settings, data, source="file", updated_at=updated_at)
 
@@ -251,8 +273,11 @@ def _effective_for(
     source: str,
     updated_at: str | None,
 ) -> EffectiveOcr:
+    device = _effective_device(data, settings)
     if provider in ("paddle_ppocr", "paddle_vl"):
-        return _paddle_effective(provider, source=source, updated_at=updated_at)
+        return _paddle_effective(
+            provider, source=source, updated_at=updated_at, device=device
+        )
     existing_provider = normalize_ocr_provider((data or {}).get("provider"))
     return _openai_effective(
         provider,
@@ -261,6 +286,7 @@ def _effective_for(
         existing_provider=existing_provider,
         source=source,
         updated_at=updated_at,
+        device=device,
     )
 
 
@@ -275,18 +301,23 @@ def save_ocr_settings(
     base_url: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
+    device: str | None = None,
     settings: Settings | None = None,
 ) -> EffectiveOcr:
     """保存 OCR 引擎设置。
 
     `base_url`/`model` 缺省时使用已保存值、.env 或内置默认；
-    `api_key` 为空或缺省表示保留已保存值。所有写入均为原子替换。
+    `api_key` 为空或缺省表示保留已保存值；`device` 缺省表示保留原值。
+    所有写入均为原子替换。
     """
     settings = settings or get_settings()
     normalized = normalize_ocr_provider(provider)
     if normalized is None:
         raise ValueError(f"不支持的 OCR provider：{provider}")
     option = OCR_PROVIDER_OPTIONS[normalized]
+    clean_device = normalize_ocr_device(device) if device is not None else ""
+    if device is not None and _clean_text(device) and not clean_device:
+        raise ValueError(f"不支持的 OCR 设备：{device}")
     with _settings_lock:
         existing = _read_settings_file(settings) or {}
         existing_provider = normalize_ocr_provider(existing.get("provider"))
@@ -310,6 +341,7 @@ def save_ocr_settings(
             if not clean_model:
                 raise ValueError("OCR 模型名不能为空")
 
+        saved_device = clean_device or _clean_text(existing.get("device"))
         record = {
             **existing,
             "provider": normalized,
@@ -318,6 +350,8 @@ def save_ocr_settings(
             "api_key": new_key,
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         }
+        if saved_device:
+            record["device"] = saved_device
         path = settings_path(settings)
         path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = path.with_name(path.name + ".tmp")
@@ -367,10 +401,13 @@ def effective_from_override(
     if normalized is None:
         raise ValueError(f"不支持的 OCR provider：{provider}")
     option = OCR_PROVIDER_OPTIONS[normalized]
-    if normalized in ("paddle_ppocr", "paddle_vl"):
-        return _paddle_effective(normalized, source="override", updated_at=None)
     with _settings_lock:
         existing = _read_settings_file(settings) or {}
+    device = _effective_device(existing, settings)
+    if normalized in ("paddle_ppocr", "paddle_vl"):
+        return _paddle_effective(
+            normalized, source="override", updated_at=None, device=device
+        )
     existing_provider = normalize_ocr_provider(existing.get("provider"))
 
     default_base, default_model = _env_defaults(normalized, settings)
@@ -397,6 +434,7 @@ def effective_from_override(
         api_key=key,
         requires_key=option.requires_key,
         source="override",
+        device=device,
     )
 
 
@@ -412,6 +450,7 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
     from .ocr_download import download_status
     from .ocr_storage import storage_snapshot
 
+    runtime = _clean_text(settings.menu2db_runtime).lower() or "unknown"
     return {
         "provider": effective.provider,
         "label": effective.label,
@@ -419,6 +458,13 @@ def public_ocr_settings(settings: Settings | None = None) -> dict[str, Any]:
         "base_url": effective.base_url,
         "api_key_set": bool(effective.api_key),
         "available": _effective_available(effective, settings),
+        "device": effective.device,
+        "runtime": runtime,
+        "devices": [
+            {"id": "auto", "label": "自动", "available": True},
+            {"id": "cpu", "label": "CPU", "available": True},
+            {"id": "gpu", "label": "GPU（NVIDIA）", "available": runtime == "gpu"},
+        ],
         "cache_home": str(get_cache_home(settings)),
         "storage": storage_snapshot(settings),
         "download": download_status(),

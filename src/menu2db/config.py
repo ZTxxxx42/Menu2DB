@@ -43,7 +43,11 @@ class Settings(BaseSettings):
     ocr_timeout_seconds: float = Field(default=300.0, ge=10, le=1800)
     # 中文用户名下 Paddle C++ 推理会解析失败，缓存目录必须放在纯英文路径
     ocr_cache_home: str = "C:/pdx_models"
+    # OCR 运行设备：auto（交给 Paddle 自动选择）| cpu | gpu；运行时设置文件优先
+    ocr_device: str = "auto"
     ocr_disable_mkldnn: bool = True
+    # 启动器写入 cpu|gpu，用于判断 GPU 运行时是否已加载；开发环境为空
+    menu2db_runtime: str = ""
 
     # 文本大模型（DeepSeek / OpenAI 兼容）
     llm_provider: Literal["deepseek", "fake"] = "deepseek"

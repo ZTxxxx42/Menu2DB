@@ -1949,6 +1949,8 @@ body[data-page="review"] {
 .ocr-download-status.is-ok { color: var(--accent-ink); }
 
 /* OCR 引擎弹窗：当前本地引擎的内联下载区 */
+.ocr-device-hints { display: flex; flex-direction: column; gap: 2px; }
+.ocr-device-gpu-hint { color: var(--warn); }
 .ocr-model-download { margin-top: 2px; }
 .ocr-model-download .ocr-download-head { align-items: center; }
 .ocr-model-download-title {

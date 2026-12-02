@@ -439,11 +439,13 @@ class OcrSettingsUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: str = Field(min_length=1, max_length=40)
+    # provider 缺省时沿用当前生效引擎（允许只更新设备等单项设置）。
+    provider: str | None = Field(default=None, max_length=40)
     base_url: str | None = Field(default=None, max_length=300)
     model: str | None = Field(default=None, max_length=100)
     api_key: str | None = Field(default=None, max_length=500)
     cache_home: str | None = Field(default=None, max_length=500)
+    device: Literal["auto", "cpu", "gpu"] | None = None
 
 
 class OcrTestRequest(BaseModel):

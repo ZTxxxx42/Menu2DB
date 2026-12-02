@@ -153,6 +153,20 @@ uv run --extra ocr-gpu menu2db
 
 缓存目录必须是纯英文可写路径；含中文用户名等非 ASCII 字符会导致 Paddle 推理引擎初始化失败或 OCR 子进程启动后退出，手动迁移时同样受此限制。
 
+### 1.10 GPU 选项不可用 / 切换后仍用 CPU
+
+**现象**：OCR 引擎设置中的「运行设备」无法选择 GPU，或切换到 GPU 并保存后仍在使用 CPU。
+
+**排查**：
+
+1. 确认安装时勾选了 GPU 组件：`uv sync --extra ocr-gpu`，或使用启动器安装界面勾选 GPU。仅安装 `--extra ocr` 时只有 CPU 运行时，GPU 不可用。
+2. 查看 `GET /api/settings/ocr` 的 `runtime` 与 `devices[]`：GPU 的 `available=false` 表示当前安装未包含 GPU 组件；`runtime=cpu` 表示进程仍加载 CPU 运行时。
+3. 首次从 CPU 切换到 GPU 后，`PUT /api/settings/ocr` 会返回 `restart_required=true` 和 `restart_message`。此时需重启 Menu2DB，由启动器加载 GPU 运行时；重启后 `runtime` 应为 `gpu`。同一运行时内 CPU / GPU 可热切换，无需再次重启。
+4. 检查 NVIDIA 驱动正常：`uv run --extra ocr-gpu python -c "import paddle; print(paddle.device.is_compiled_with_cuda())"` 应输出 `True`。
+5. 不要交替使用 `--extra ocr` 与 `--extra ocr-gpu` 启动，否则 uv 会切换 Paddle 版本，影响运行时判断。
+
+设备选择保存在 `data/ocr_settings.json`。默认「自动」交给 Paddle 选择；需要强制 CPU 时在设备中选择「CPU」。
+
 ## 2. 大模型配置（DeepSeek / 通义 / GLM / Ollama 等）
 
 ### 2.1 配置来源与优先级

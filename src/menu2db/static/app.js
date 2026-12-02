@@ -1245,6 +1245,49 @@
     optionCard.append(optionHead, optionDesc, optionHint, optionNotice);
     root.append(optionCard);
 
+    // 运行设备：仅本地引擎可见，与下载区同一显隐逻辑。
+    const deviceOptions = (Array.isArray(data.devices) ? data.devices : [])
+      .filter((item) => item && item.id != null)
+      .map((item) => ({
+        id: String(item.id),
+        label: String(item.label || item.id),
+        available: item.available !== false,
+      }));
+    if (!deviceOptions.length) {
+      deviceOptions.push(
+        { id: 'auto', label: '自动（推荐）', available: true },
+        { id: 'cpu', label: 'CPU', available: true },
+        { id: 'gpu', label: 'GPU', available: false }
+      );
+    }
+    const deviceSelect = make('select');
+    deviceSelect.id = 'os-device';
+    deviceSelect.setAttribute('aria-label', '运行设备');
+    for (const item of deviceOptions) {
+      const node = document.createElement('option');
+      node.value = item.id;
+      node.textContent = item.label;
+      node.disabled = item.available === false;
+      deviceSelect.append(node);
+    }
+    const savedDevice = data.device == null ? '' : String(data.device);
+    const hasSavedDevice = deviceOptions.some((item) => item.id === savedDevice);
+    const autoDevice = deviceOptions.find((item) => item.id === 'auto' && item.available);
+    const firstAvailable = deviceOptions.find((item) => item.available) || deviceOptions[0];
+    deviceSelect.value = hasSavedDevice ? savedDevice : (autoDevice || firstAvailable).id;
+
+    const deviceHint = make('span', 'field-hint',
+      '自动（推荐）：有可用 GPU 时优先使用 GPU；CPU：仅用处理器；GPU：使用显卡加速。');
+    const gpuOption = deviceOptions.find((item) => item.id === 'gpu');
+    const deviceGpuHint = make('span', 'field-hint ocr-device-gpu-hint',
+      '安装时未勾选 GPU 组件，或当前为 CPU 运行时；切换到 GPU 需要重启');
+    deviceGpuHint.hidden = !(gpuOption && gpuOption.available === false);
+    const deviceHints = make('div', 'ocr-device-hints');
+    deviceHints.append(deviceHint, deviceGpuHint);
+    const deviceField = labelledField('运行设备', deviceSelect, deviceHints);
+    deviceField.hidden = true;
+    optionCard.append(deviceField);
+
     // 下载区跟随当前选中的本地引擎，一次只展示一个模型。
     const downloadSection = make('div', 'ocr-download ocr-model-download');
     downloadSection.hidden = true;
@@ -1478,6 +1521,7 @@
       const option = selectedOption();
       const downloadable = isDownloadableModel(option);
       downloadSection.hidden = !downloadable;
+      deviceField.hidden = !downloadable;
       if (!downloadable) {
         downloadTitle.textContent = '';
         downloadMeta.textContent = '';
@@ -1757,7 +1801,10 @@
     function collect(option) {
       if (!option) throw new Error('请选择 OCR 引擎');
       const payload = { provider: option.id };
-      if (isLocal(option)) return payload;
+      if (isLocal(option)) {
+        if (deviceSelect && deviceSelect.value) payload.device = deviceSelect.value;
+        return payload;
+      }
       const baseUrl = baseInput.value.trim();
       const model = modelInput.value.trim();
       const apiKey = keyInput.value.trim();
@@ -1781,6 +1828,8 @@
       applyDownload(downloadState);
     });
 
+    deviceSelect.addEventListener('change', () => setResult(null, ''));
+
     for (const control of [baseInput, modelInput, keyInput]) {
       control.addEventListener('input', () => setResult(null, ''));
     }
@@ -1791,6 +1840,8 @@
       let payload;
       try {
         payload = collect(option);
+        // 测试连接接口只接收引擎/地址/密钥，不接收运行设备参数。
+        delete payload.device;
       } catch (err) {
         setResult(false, err.message);
         return;
@@ -1822,8 +1873,9 @@
     async function save() {
       const option = selectedOption();
       const payload = collect(option);
+      let response = null;
       try {
-        await api('/api/settings/ocr', { method: 'PUT', body: payload });
+        response = await api('/api/settings/ocr', { method: 'PUT', body: payload });
       } catch (err) {
         if (err && err.code === 'ocr_settings_busy') {
           throw new Error('识别任务仍在运行，请等待完成后再切换 OCR 引擎。');
@@ -1839,6 +1891,14 @@
       try {
         applyOcrHeaderStatus(await api('/api/settings/ocr'));
       } catch (err) { /* /api/config 已刷新顶部状态，这里仅为兜底 */ }
+      const restartRequired = Boolean(response && response.restart_required === true);
+      if (restartRequired) {
+        toast(
+          (response && response.restart_message) || '已保存，重启 Menu2DB 后生效',
+          'warn'
+        );
+        return;
+      }
       toast(
         refreshFailed
           ? 'OCR 设置已保存，但顶部状态刷新失败，请刷新页面。'

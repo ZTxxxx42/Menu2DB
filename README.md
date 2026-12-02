@@ -44,6 +44,8 @@
 
 选中 PP-OCRv6 或 PaddleOCR-VL-1.6 后，其选项内会显示独立的下载区：填写纯英文、可写的目标目录，点击即可一键下载。目录在点击下载时保存到 `data/ocr_settings.json`，覆盖 `OCR_CACHE_HOME`；模型已下载时显示「已下载」。PP-OCRv6 约 320MB（含检测、识别、预处理 6 个模型目录），PaddleOCR-VL-1.6 约 1.9GB。界面不提供统一的缓存面板、打开文件夹或迁移入口；更换目录后如需复用旧模型，可按上文命令行方式重新下载，或手动复制 `official_models` 后使用。
 
+本地引擎的选项内还可选择「运行设备：自动 / CPU / GPU」，默认「自动」。「GPU」仅在安装 Menu2DB 时勾选 GPU 组件后可用。首次从 CPU 切换到 GPU 需要重启 Menu2DB，启动器会据此加载 GPU 运行时；重启后在同一运行时内，CPU / GPU 可热切换，无需再次重启。设备选择同样保存在 `data/ocr_settings.json`。
+
 配置保存在本机 `data/ocr_settings.json`，Key 不回显。`ocr_llm` / `dual` 都使用所选引擎。
 
 ## 工作流程
