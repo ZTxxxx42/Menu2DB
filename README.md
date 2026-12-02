@@ -130,15 +130,17 @@ psql -d target_db -f sql/full-postgresql.sql
 
 ## Windows 安装包
 
-普通用户可直接使用安装包，无需安装 Python 或 uv：
+普通用户可直接使用在线安装包，无需安装 Python 或 uv：
 
-- `Menu2DB-Setup-<版本>.exe`：当前用户安装，无需管理员权限；
-- 安装时勾选「NVIDIA GPU 运行时」才会包含 GPU 依赖（约 +5GB）；不勾选为纯 CPU 版；
+- `Menu2DB-Setup-<版本>-online.exe`：约 15MB，当前用户安装，无需管理员权限；
+- 首次启动自动下载基础运行时（约 45MB，含进度与断点续传），之后即可打开界面；
+- 本地 OCR 运行时（约 264MB）在「OCR 引擎」里点「下载运行时」按需下载，完成后启用识别；
+- 下载源为 GitHub Releases；下载包均做 SHA256 校验；
 - 数据保存在 `%LOCALAPPDATA%\Menu2DB`，OCR 模型缓存默认 `C:\pdx_models`（可在 OCR 引擎下载区修改）；
 - 启动后驻留系统托盘，右键可打开界面或退出；
 - 在「OCR 引擎」里选择运行设备（自动 / CPU / GPU）；首次从 CPU 切到 GPU 需要重启 Menu2DB。
 
-构建与发布安装包见 [打包说明](docs/packaging.md)。
+需要离线分发时，可用 `scripts\build_windows.ps1 -Offline` 构建完整离线安装包。构建与发布细节见 [打包说明](docs/packaging.md)。
 
 ## 环境要求
 
