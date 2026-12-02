@@ -55,6 +55,7 @@ from .schemas import (
     LLMTestRequest,
     OcrCacheMoveRequest,
     OcrDownloadRequest,
+    OcrModelOpenRequest,
     OcrSettingsUpdate,
     OcrTestRequest,
     PageDetailOut,
@@ -417,6 +418,22 @@ def start_ocr_download(
 @router.get("/api/settings/ocr/download")
 def read_ocr_download() -> dict[str, Any]:
     return {"download": ocr_download.download_status()}
+
+
+@router.post("/api/settings/ocr/models/open")
+def open_ocr_model_folder(
+    payload: OcrModelOpenRequest,
+    settings: AppSettings,
+) -> dict[str, Any]:
+    try:
+        path = ocr_storage.open_model_folder(payload.model_id, settings)
+    except ocr_storage.ModelNotFound as exc:
+        raise ApiError(400, "model_not_found", str(exc)) from exc
+    except ocr_storage.ModelPathMissing as exc:
+        raise ApiError(400, "model_path_missing", str(exc)) from exc
+    except ocr_storage.OpenModelFailed as exc:
+        raise ApiError(500, "open_model_failed", str(exc)) from exc
+    return {"ok": True, "path": path}
 
 
 @router.post("/api/settings/ocr/cache/move")

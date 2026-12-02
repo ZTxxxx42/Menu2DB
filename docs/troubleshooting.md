@@ -91,7 +91,7 @@ PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT=0
 
 1. 确认 `OCR_CACHE_HOME` 可写、磁盘空间充足、网络可访问模型下载源。
 2. 临时提高超时（允许范围 10–1800 秒），例如 `OCR_TIMEOUT_SECONDS=900`，重启后重试。
-3. PP-OCRv6 成功识别一页后模型会缓存，后续启动通常明显加快。`PaddleOCR-VL-1.6` 不会在识别时自动下载：可在网页「OCR 引擎」弹窗一键下载（支持自定义缓存目录，必须是纯英文可写路径），也可按 README「OCR 引擎」段的命令行方式把权重放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，否则识别直接报「模型未下载」。
+3. PP-OCRv6 成功识别一页后模型会缓存，后续启动通常明显加快；也可在「OCR 引擎」弹窗一键预下载（约 320MB），避免首次识别等待。`PaddleOCR-VL-1.6` 不会在识别时自动下载：可在网页「OCR 引擎」弹窗一键下载（支持自定义缓存目录，必须是纯英文可写路径），也可按 README「OCR 引擎」段的命令行方式把权重放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，否则识别直接报「模型未下载」。
 4. PP-OCRv6 的 `OCR_MODEL` 只允许 `PP-OCRv6`；`PaddleOCR-VL-1.6` 及其他 OCR 引擎在网页「OCR 引擎」中选择。
 
 ### 1.7 OCR 引擎配置
@@ -137,9 +137,9 @@ uv run --extra ocr-gpu menu2db
 
 ### 1.9 模型缓存位置与迁移
 
-网页「OCR 引擎」弹窗会显示当前缓存目录、各模型占用与就绪状态，可据此确认模型在哪个文件夹：
+网页「OCR 引擎」弹窗会显示当前缓存目录、各模型占用与就绪状态，并可通过每张模型卡的「打开文件夹」直接定位模型目录：
 
-- **PP-OCRv6**：由检测、识别、预处理等多个模型目录组成，均位于 `OCR_CACHE_HOME/official_models` 下，合计约 300MB。
+- **PP-OCRv6**：由检测、识别、预处理等 6 个模型目录组成，均位于 `OCR_CACHE_HOME/official_models` 下，合计约 320MB；可在弹窗一键预下载，未预下载时首次识别会自动下载。
 - **PaddleOCR-VL-1.6**：位于 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`，约 1.9GB。
 
 迁移到新磁盘：

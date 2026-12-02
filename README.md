@@ -26,7 +26,7 @@
 
 | 引擎 | 状态 | 说明 |
 |---|---|---|
-| PP-OCRv6 | 可用 | 本地 PaddleOCR MCP，默认，速度快 |
+| PP-OCRv6 | 可用 | 本地 PaddleOCR MCP，默认，速度快；可一键预下载约 320MB 模型 |
 | 自定义 OpenAI 兼容 OCR | 可用 | 填 Base URL、模型名、可选 Key，可接 Ollama/vLLM 等 |
 | PaddleOCR-VL-1.6 | 可一键下载 | 本地 PaddleOCR MCP，`paddleocr_vl` 工具返回 Markdown 文本行（无 bbox/置信度）；可在「OCR 引擎」弹窗一键下载约 1.9GB 模型，支持自定义缓存目录；未缓存时显示「未检测到」；CPU 较慢，NVIDIA GPU 更快 |
 | Qwen3-VL（Ollama） | 需本机 Ollama | `ollama pull qwen3-vl:8b` |
@@ -42,7 +42,7 @@
 
 该引擎用于 `ocr_llm` 与 `dual` 模式的本地文字识别，`vlm` 模式不受影响。「测试连接」会同时检查 MCP 环境与模型权重：模型未缓存时返回 `ok:false`，并提示通过「OCR 引擎」一键下载或放入 `OCR_CACHE_HOME/official_models/PaddleOCR-VL-1.6`；模型未下载时识别会直接报错，不会静默触发下载。
 
-「OCR 引擎」弹窗会统一显示 PP-OCRv6 与 PaddleOCR-VL-1.6 的缓存目录、磁盘占用与就绪状态。更改缓存目录时可勾选「迁移已有模型」，把已有模型移动到新目录，避免重新下载；迁移只处理 `official_models`，锁文件与临时目录会在新位置重建。PP-OCRv6 由检测、识别、预处理等多个模型目录组成（合计约 300MB），PaddleOCR-VL-1.6 约 1.9GB；缓存目录必须是纯英文可写路径。
+「OCR 引擎」弹窗会统一显示 PP-OCRv6 与 PaddleOCR-VL-1.6 的缓存目录、磁盘占用与就绪状态，每张模型卡都可「打开文件夹」定位对应模型目录。PP-OCRv6 也可一键预下载（约 320MB，含检测、识别、预处理 6 个模型目录），PaddleOCR-VL-1.6 约 1.9GB。更改缓存目录时可勾选「迁移已有模型」，把全部本地模型移动到新目录，避免重新下载；迁移只处理 `official_models`，锁文件与临时目录会在新位置重建。缓存目录必须是纯英文可写路径。
 
 配置保存在本机 `data/ocr_settings.json`，Key 不回显。`ocr_llm` / `dual` 都使用所选引擎。
 

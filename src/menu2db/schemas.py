@@ -457,6 +457,14 @@ class OcrTestRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=500)
 
 
+class OcrModelOpenRequest(BaseModel):
+    """打开模型文件夹：只接受内置模型 id，不允许任意路径。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=40)
+
+
 class OcrCacheMoveRequest(BaseModel):
     """缓存目录切换请求：migrate=true 时迁移已有模型，false 只保存新目录。"""
 

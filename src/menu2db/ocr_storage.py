@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -48,6 +50,18 @@ class CacheTargetNotEmpty(Exception):
 
 class CacheMoveFailed(Exception):
     """迁移过程中发生 I/O 错误（已尽力回滚）。"""
+
+
+class ModelNotFound(Exception):
+    """未知的模型 id。"""
+
+
+class ModelPathMissing(Exception):
+    """模型缓存目录不存在。"""
+
+
+class OpenModelFailed(Exception):
+    """无法调用系统文件管理器。"""
 
 
 _size_cache: dict[str, tuple[float, int]] = {}
@@ -156,6 +170,36 @@ def storage_snapshot(settings: Settings | None = None) -> dict[str, Any]:
             },
         ],
     }
+
+
+# ---------------------------------------------------------------------------
+# 打开模型目录
+# ---------------------------------------------------------------------------
+
+
+def _open_path(path: Path) -> None:
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except OSError as exc:
+        raise OpenModelFailed(f"无法打开目录 {path}：{exc}") from exc
+
+
+def open_model_folder(model_id: str, settings: Settings | None = None) -> str:
+    """按模型 id 打开其缓存目录；只接受快照中的已知 id，不接受任意路径。"""
+    snapshot = storage_snapshot(settings)
+    model = next((item for item in snapshot["models"] if item["id"] == model_id), None)
+    if model is None:
+        raise ModelNotFound(f"未知模型：{model_id}")
+    path = Path(str(model["path"]))
+    if not path.is_dir():
+        raise ModelPathMissing(f"模型目录不存在：{path}")
+    _open_path(path)
+    return str(path)
 
 
 # ---------------------------------------------------------------------------

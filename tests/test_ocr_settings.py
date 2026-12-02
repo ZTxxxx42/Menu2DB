@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -249,7 +250,12 @@ class FakeSnapshotDownload:
         if self.target_dir is not None:
             self.target_dir.mkdir(parents=True, exist_ok=True)
             (self.target_dir / "model.safetensors").write_bytes(b"x")
-        return str(self.target_dir or "")
+        local_dir = kwargs.get("local_dir")
+        if local_dir:
+            target = Path(str(local_dir))
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "model.safetensors").write_bytes(b"x")
+        return str(self.target_dir or kwargs.get("local_dir") or "")
 
 
 @pytest.fixture
@@ -669,3 +675,133 @@ def test_move_cache_home_conflicts_while_download_running(
 
     fake_download.release.set()
     _wait_for(module, lambda state: state.get("status") == "done")
+
+
+# ---------------------------------------------------------------------------
+# PP-OCRv6 预下载与打开模型文件夹
+# ---------------------------------------------------------------------------
+
+PPOCR_REPOS = (
+    "PP-OCRv6_medium_det",
+    "PP-OCRv6_medium_rec",
+    "PP-DocLayoutV3",
+    "PP-LCNet_x1_0_doc_ori",
+    "PP-LCNet_x1_0_textline_ori",
+    "UVDoc",
+)
+OPEN_API = "/api/settings/ocr/models/open"
+
+
+def _call_repo(call) -> str:
+    args, kwargs = call
+    if args:
+        return str(args[0])
+    return str(kwargs.get("repo_id") or kwargs.get("model_id") or "")
+
+
+def _call_local_dir(call) -> Path | None:
+    args, kwargs = call
+    if kwargs.get("local_dir"):
+        return Path(str(kwargs["local_dir"]))
+    if len(args) > 1:
+        return Path(str(args[1]))
+    return None
+
+
+def test_api_download_ppocr_fetches_all_repos(
+    client, ascii_cache_home, fake_download, reset_download
+):
+    module = _download_module()
+    cache_home = ascii_cache_home / "cache"
+    response = client.post(
+        DOWNLOAD_API, json={"model": "PP-OCRv6", "cache_home": str(cache_home)}
+    )
+    assert response.status_code == 202, response.text
+
+    done = _wait_for(module, lambda state: state.get("status") == "done")
+    assert done["percent"] == 100
+    repos = [_call_repo(call).split("/")[-1] for call in fake_download.calls]
+    assert repos == list(PPOCR_REPOS)
+    for call, name in zip(fake_download.calls, PPOCR_REPOS):
+        assert _call_local_dir(call) == cache_home / "official_models" / name
+
+
+def test_api_download_ppocr_skips_existing_repo(
+    client, ascii_cache_home, fake_download, reset_download
+):
+    module = _download_module()
+    cache_home = ascii_cache_home / "cache"
+    existing = cache_home / "official_models" / "PP-OCRv6_medium_det"
+    existing_file = _write_file(existing / "inference.pdiparams", 512)
+
+    response = client.post(
+        DOWNLOAD_API, json={"model": "PP-OCRv6", "cache_home": str(cache_home)}
+    )
+    assert response.status_code == 202, response.text
+    _wait_for(module, lambda state: state.get("status") == "done")
+
+    skipped = "PP-OCRv6_medium_det"
+    repos = [_call_repo(call).split("/")[-1] for call in fake_download.calls]
+    assert repos == [name for name in PPOCR_REPOS if name != skipped]
+    assert existing_file.is_file()
+
+
+@pytest.fixture
+def opened_paths(monkeypatch):
+    calls: list[str] = []
+
+    def fake_startfile(path):
+        calls.append(str(path))
+
+    monkeypatch.setattr(os, "startfile", fake_startfile, raising=False)
+    from menu2db import api as api_module
+
+    if hasattr(api_module, "startfile"):
+        monkeypatch.setattr(api_module, "startfile", fake_startfile)
+    return calls
+
+
+def test_open_model_folder_ppocr(client, app_settings, ascii_cache_home, opened_paths):
+    cache_home = ascii_cache_home / "cache"
+    for name in PPOCR_DIRS:
+        _fake_ppocr(cache_home / "official_models" / name)
+    ocr_settings.save_cache_home(str(cache_home), settings=app_settings)
+    path = _storage_model(_storage(client), "PP-OCRv6")["path"]
+
+    response = client.post(OPEN_API, json={"model_id": "paddle_ppocr"})
+    assert response.status_code == 200, response.text
+    assert response.json()["path"] == path
+    assert opened_paths == [path]
+
+
+def test_open_model_folder_vl(client, app_settings, ascii_cache_home, opened_paths):
+    cache_home = ascii_cache_home / "cache"
+    _fake_vl(cache_home)
+    ocr_settings.save_cache_home(str(cache_home), settings=app_settings)
+    path = _storage_model(_storage(client), "PaddleOCR-VL")["path"]
+
+    response = client.post(OPEN_API, json={"model_id": "paddle_vl"})
+    assert response.status_code == 200, response.text
+    assert response.json()["path"] == path
+    assert opened_paths == [path]
+
+
+@pytest.mark.parametrize("model_id", ["paddle_ppocr", "paddle_vl"])
+def test_open_model_folder_missing_path(
+    model_id, client, app_settings, ascii_cache_home, opened_paths
+):
+    cache_home = ascii_cache_home / "empty"
+    cache_home.mkdir()
+    ocr_settings.save_cache_home(str(cache_home), settings=app_settings)
+
+    response = client.post(OPEN_API, json={"model_id": model_id})
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "model_path_missing"
+    assert opened_paths == []
+
+
+def test_open_model_folder_unknown_id(client, opened_paths):
+    response = client.post(OPEN_API, json={"model_id": "unknown_model"})
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "model_not_found"
+    assert opened_paths == []

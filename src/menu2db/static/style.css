@@ -2005,6 +2005,14 @@ body[data-page="review"] {
   min-width: 0;
 }
 .ocr-storage-path-row .ocr-storage-path { flex: 1 1 auto; min-width: 0; }
+.ocr-storage-model-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.ocr-storage-model-actions .btn { padding: 2px 8px; font-size: 10.5px; }
 .ocr-storage-items {
   display: flex;
   flex-direction: column;
